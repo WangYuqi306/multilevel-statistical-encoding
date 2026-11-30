@@ -1,0 +1,8 @@
+{
+  "comment": "Teaching example: single local rotation layer [Rz(alpha) -> Rx(phi)] per qubit that compresses the analytic centroid separation to a narrow margin (min gap ~ 0.1 between the '0' and 'M' level centroids). These are illustrative parameters chosen for the benchmark's misalignment demonstration; they are NOT the frozen local-transformation parameters used in the paper's hardware experiments.",
+  "layers_per_qubit": [
+    [{"alpha": 0.22, "phi": 1.98}],
+    [{"alpha": 0.22, "phi": 1.98}],
+    [{"alpha": 0.22, "phi": 1.98}]
+  ]
+}

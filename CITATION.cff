@@ -1,0 +1,17 @@
+# This file is formatted to comply with the Citation File Format (CFF 1.2.0).
+# Fill in the repository URL and authors before public release.
+cff-version: 1.2.0
+message: "If you use this benchmark, please cite both this software and the accompanying paper."
+title: "Multilevel Statistical Encoding Benchmark"
+type: software
+authors:
+  - alias: "fill-in"
+version: 0.1.0
+license: MIT
+repository-code: "https://github.com/fill-in/multilevel-statistical-encoding"
+keywords:
+  - quantum computing
+  - statistical encoding
+  - amino acid encoding
+  - finite-shot decoding
+  - benchmark

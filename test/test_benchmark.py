@@ -1,0 +1,54 @@
+"""Tests for the benchmark entry point: CLI parsing, run, outputs."""
+
+import argparse
+import csv
+import json
+
+import pytest
+
+import benchmark as bm
+
+
+def _args(**overrides):
+    base = dict(backend="aer", preset="none", positions=1, labels="27",
+                codewords=None, layers=None, cal_shots=500, test_shots=[100],
+                trials=1, seed=0, output=None)
+    base.update(overrides)
+    return argparse.Namespace(**base)
+
+
+def test_codeword_subset_validation():
+    assert bm.active_codewords("27", None) == list(bm.ALL_CODEWORDS)
+    assert len(bm.active_codewords("20aa", None)) == 20
+    assert bm.active_codewords("27", "0M1,111") == ["0M1", "111"]
+    with pytest.raises(ValueError):
+        bm.active_codewords("27", "XX1")
+    with pytest.raises(ValueError):
+        bm.active_codewords("27", "")
+
+
+def test_run_benchmark_ideal(tmp_path):
+    args = _args(test_shots=[100], cal_shots=500, trials=1)
+    result = bm.run_benchmark(args)
+    meta = result["meta"]
+    assert meta["n_codewords"] == 27
+    assert meta["calibration_circuits"] == 9
+    assert meta["circuit_shot_executions"]["test_per_shot_budget"] == [2700]
+    rep = result["sweep"][0]
+    for name in ("HC", "EC", "fixed"):
+        assert rep["decoders"][name]["all_position_recovery"] == 1.0
+    assert "disclaimer" in meta and "metric_definitions" in meta
+    assert meta["software"]["qiskit"]
+
+
+def test_write_outputs(tmp_path):
+    args = _args()
+    result = bm.run_benchmark(args)
+    json_path, csv_path = bm.write_outputs(result, tmp_path, "stem")
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["meta"]["n_codewords"] == 27
+    with csv_path.open(encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 3  # HC, EC, fixed at one shot budget
+    assert rows[0]["decoder"] == "HC"
+    assert float(rows[0]["all_position_recovery"]) == 1.0
