@@ -8,6 +8,7 @@ from qiskit_aer import AerSimulator
 
 from tqeb.encoding import (
     ALL_CODEWORDS,
+    all_codewords,
     build_all_calibration_circuits,
     build_codeword_circuit,
     load_layers,
@@ -143,3 +144,98 @@ def test_recovery_counters_npos2(ideal_run):
     assert d["all_position_recovery"] == 1.0 and d["codeword_recovery"] == 1.0
     assert len(rep["per_position_codeword_recovery"]["HC"]) == 2
     assert rep["decoders"]["HC"]["wilson_95"][0] <= 1.0
+
+
+# ============================================================
+# K-configurable decoders (K != 3)
+# ============================================================
+
+
+@pytest.mark.parametrize("p,expect", [
+    (0.10, "0"), (1.0 / 6, "A"), (0.30, "A"), (0.50, "A"),
+    (0.51, "B"), (5.0 / 6, "B"), (0.90, "1"),
+])
+def test_classify_fixed_single_k4(p, expect):
+    assert classify_fixed_single(p, K=4) == expect
+
+
+@pytest.mark.parametrize("p,expect", [(0.49, "0"), (0.50, "1"), (0.51, "1")])
+def test_classify_fixed_single_k2(p, expect):
+    # K=2 single boundary: p >= 0.5 -> '1'
+    assert classify_fixed_single(p, K=2) == expect
+
+
+@pytest.mark.parametrize("p,expect", [
+    (0.10, "0"), (0.125, "A"), (0.40, "M"), (0.50, "M"),
+    (0.70, "B"), (0.875, "B"), (0.90, "1"),
+])
+def test_classify_fixed_single_k5(p, expect):
+    assert classify_fixed_single(p, K=5) == expect
+
+
+def test_ec_centroids_depth0_k4():
+    ec = expected_centroids(load_layers(None), n_pos=1, K=4)
+    for cent in ec[0]:
+        assert abs(cent["0"] - 0.0) < 1e-12
+        assert abs(cent["A"] - 1.0 / 3) < 1e-12
+        assert abs(cent["B"] - 2.0 / 3) < 1e-12
+        assert abs(cent["1"] - 1.0) < 1e-12
+
+
+def test_ec_centroids_with_layers_matches_statevector_k4():
+    layers1 = [[{"alpha": 0.3, "phi": -0.7}], [], []]
+    ec = expected_centroids(layers1, n_pos=1, K=4)
+    for state in ("0", "A", "B", "1"):
+        qc = build_codeword_circuit(state + "00", layers1, n_pos=1, K=4)
+        bare = qc.remove_final_measurements(inplace=False)
+        probs = Statevector(bare).probabilities_dict()
+        p1_q0 = sum(v for bs, v in probs.items() if bs[2] == "1")
+        assert abs(p1_q0 - ec[0][0][state]) < 1e-9
+
+
+def test_hc_centroids_ideal_k4():
+    sim = AerSimulator(seed_simulator=11)
+    layers0 = load_layers(None)
+    cal_circuits = build_all_calibration_circuits(layers0, n_pos=1, K=4)
+    assert len(cal_circuits) == 12  # 3 local qubits x 4 states
+    results = []
+    for circ, tpos, tq, state in cal_circuits:
+        counts = sim.run(circ, shots=4000).result().get_counts()
+        results.append((tpos, tq, state, counts))
+    hc = calibrate_hc(results, n_pos=1, calibration_shots=4000, K=4)
+    for q in range(3):
+        for lab, v in zip(("0", "A", "B", "1"), (0.0, 1.0 / 3, 2.0 / 3, 1.0)):
+            assert abs(hc[0][q][lab] - v) < 0.02
+
+
+def test_hc_fail_closed_incomplete_k4():
+    # only the '0' state supplied: A/B/1 stay NaN -> fail-closed RuntimeError
+    with pytest.raises(RuntimeError):
+        calibrate_hc([(0, 0, "0", {"000": 10})], n_pos=1,
+                      calibration_shots=10, K=4)
+
+
+def test_end_to_end_recovery_ideal_k4():
+    from tqeb.backends.aer_backend import run_circuits
+    sim = AerSimulator(seed_simulator=11)
+    layers0 = load_layers(None)
+    cw_list = list(all_codewords(4))
+    assert len(cw_list) == 64
+
+    cal_circuits = build_all_calibration_circuits(layers0, n_pos=1, K=4)
+    results = []
+    for circ, tpos, tq, state in cal_circuits:
+        counts = sim.run(circ, shots=2000).result().get_counts()
+        results.append((tpos, tq, state, counts))
+    hc = calibrate_hc(results, n_pos=1, calibration_shots=2000, K=4)
+    ec = expected_centroids(layers0, n_pos=1, K=4)
+
+    circuits = [build_codeword_circuit(cw, layers0, 1, K=4) for cw in cw_list]
+    counts_list = run_circuits(sim, circuits, 2000)
+    test = [(i, 0, c) for i, c in enumerate(counts_list)]
+    rep = evaluate_recovery(test, cw_list, 1, hc, ec, K=4)
+    assert rep["n_trials"] == 64 and rep["n_skipped"] == 0
+    for name in ("HC", "EC", "fixed"):
+        d = rep["decoders"][name]
+        assert d["all_position_recovery"] == 1.0
+        assert d["codeword_recovery"] == 1.0

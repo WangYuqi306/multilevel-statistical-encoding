@@ -1,15 +1,20 @@
-"""Decoding and recovery statistics for the ternary statistical encoding.
+"""Decoding and recovery statistics for the multilevel statistical encoding.
+
+K-configurable (K = 2..5; the default K = 3 is the paper's frozen ternary
+encoding): every decoder accepts a K parameter and degenerates to the
+paper's ternary decoder at K = 3 (locked by tests).
 
 Implements the three decoders described in the accompanying paper:
 
   - HC   (hardware-calibrated): nearest-centroid classification against
          centroids measured from state-selective calibration circuits
-         (9 circuits per residue position: 3 states x 3 local qubits);
+         (QUBITS_PER_POS*K circuits per residue position; 9 for K = 3);
   - EC   (expected-centroid): nearest-centroid classification against
-         analytically expected, noise-free centroids (the ideal P(1) values
-         after propagating the preparation and any local rotation layers);
+         analytically expected, noise-free centroids (the ideal level
+         probabilities k/(K-1), after propagating the preparation and any
+         local rotation layers);
   - fixed: fixed-boundary classification against the midpoint thresholds
-           0.25 / 0.75 between the ideal levels {0, 0.5, 1}.
+           (i+0.5)/(K-1) between the ideal levels (0.25 / 0.75 for K = 3).
 
 Also provides the recovery statistics used in the paper, reported separately
 (the two metrics are NOT interchangeable):
@@ -33,10 +38,10 @@ import math
 import numpy as np
 
 from .encoding import (
-    FIXED_THRESHOLDS,
     QUBITS_PER_POS,
-    STATE_LABELS,
-    STATE_THETA,
+    encoding_angles,
+    fixed_thresholds,
+    state_labels,
 )
 
 # ============================================================
@@ -65,17 +70,30 @@ def counts_to_p1_per_qubit(counts: dict[str, int], n_qubits: int) -> list[float]
 # ============================================================
 
 
-def classify_fixed_single(p1_hat: float) -> str:
-    """Fixed-boundary classification with thresholds 0.25 / 0.75.
+def classify_fixed_single(p1_hat: float, K: int = 3) -> str:
+    """Fixed-boundary classification against the (i+0.5)/(K-1) thresholds.
 
-    Ties on a boundary are assigned to the middle level 'M' (the interior
-    bin), matching the paper's symmetric tie-breaking convention.
+    Ties on a boundary are assigned to the interior bin, matching the
+    paper's symmetric tie-breaking convention (ported from the verified
+    multilevel_schemes module):
+      - p < t_0             -> lowest level;
+      - p > t_{K-2}         -> highest level;
+      - t_{i-1} <= p <= t_i -> interior level i (boundary values included;
+        for K = 3 this assigns 0.25 and 0.75 to 'M');
+      - K = 2 single boundary: p >= t_0 -> '1' (the K = 2 degenerate case
+        has no interior level; deterministic upper assignment).
     """
-    if p1_hat < FIXED_THRESHOLDS[0]:
-        return "0"
-    if p1_hat > FIXED_THRESHOLDS[1]:
-        return "1"
-    return "M"
+    labels = state_labels(K)
+    thresholds = fixed_thresholds(K)
+    if p1_hat < thresholds[0]:
+        return labels[0]
+    if p1_hat > thresholds[-1]:
+        return labels[-1]
+    for i in range(len(thresholds) - 1):
+        if thresholds[i] <= p1_hat <= thresholds[i + 1]:
+            return labels[i + 1]
+    # K = 2: p == t_0 (the single boundary) -> '1'
+    return labels[-1] if p1_hat >= thresholds[-1] else labels[0]
 
 
 def classify_centroid_single(p1_hat: float, centroids: dict[str, float]) -> str:
@@ -119,22 +137,27 @@ def _rx_mat(phi: float) -> np.ndarray:
 def expected_centroids(
     layers_per_qubit: list[list[dict]],
     n_pos: int,
+    K: int = 3,
 ) -> list[list[dict[str, float]]]:
     """Analytic noise-free centroids for every (position, local qubit).
 
-    Each level state Ry(theta)|0> is propagated through the local rotation
-    layers [Rz(alpha) -> Rx(phi)] and evaluated as P(1) = |<1|psi>|^2.
+    Each level state Ry(theta_k)|0> (theta_k = 2*arcsin(sqrt(k/(K-1))) for
+    the K levels) is propagated through the local rotation layers
+    [Rz(alpha) -> Rx(phi)] and evaluated as P(1) = |<1|psi>|^2.
     Because all positions share the same layers, the result is broadcast
     uniformly; a per-position structure is returned for interface uniformity
     with hardware calibration.
 
-    With no layers (depth 0) the centroids are exactly {0, 0.5, 1}.
+    With no layers (depth 0) the centroids are exactly the ideal level
+    probabilities k/(K-1) ({0, 0.5, 1} for K = 3).
     """
+    labels = state_labels(K)
+    thetas = dict(zip(labels, encoding_angles(K)))
     base_centroids = []
     for q_local in range(QUBITS_PER_POS):
         cent = {}
-        for state in STATE_LABELS:
-            theta = STATE_THETA[state]
+        for state in labels:
+            theta = thetas[state]
             state_vec = np.array([np.cos(theta / 2), np.sin(theta / 2)],
                                  dtype=complex)
             for layer in layers_per_qubit[q_local]:
@@ -154,6 +177,7 @@ def calibrate_hc(
     calibration_results: list[tuple[int, int, str, dict[str, int]]],
     n_pos: int,
     calibration_shots: int,
+    K: int = 3,
 ) -> list[list[dict[str, float]]]:
     """Derive hardware-calibrated centroids from state-selective circuits.
 
@@ -166,6 +190,8 @@ def calibrate_hc(
         n_pos: number of residue positions.
         calibration_shots: shots used per calibration circuit (recorded for
             provenance only).
+        K: number of probability levels per qubit (2..5; default 3; must
+            match the K used to build the calibration circuits).
 
     Returns:
         Per-position list of QUBITS_PER_POS dicts {state: P(1)}.
@@ -175,8 +201,9 @@ def calibrate_hc(
         (fail-closed, matching the authors' experimental pipeline: degenerate
         centroids must never silently enter the decoding statistics).
     """
+    labels = state_labels(K)
     per_pos_centroids = [
-        [{"0": math.nan, "M": math.nan, "1": math.nan} for _ in range(QUBITS_PER_POS)]
+        [{lab: math.nan for lab in labels} for _ in range(QUBITS_PER_POS)]
         for _ in range(n_pos)
     ]
     n_missing = 0
@@ -224,6 +251,7 @@ def evaluate_recovery(
     n_pos: int,
     hc_centroids: list[list[dict[str, float]]],
     ec_centroids: list[list[dict[str, float]]],
+    K: int = 3,
 ) -> dict:
     """Classify test-shot counts with all three decoders and compute recovery.
 
@@ -233,11 +261,12 @@ def evaluate_recovery(
             entry is codewords[codeword_index].  Entries with empty counts
             are skipped (matching the authors' pipeline) and reported via
             n_skipped.
-        codewords: the active codeword list (all 27, or the 20-amino-acid
-            subset).
+        codewords: the active codeword list (the full K^3 book, the
+            20-amino-acid subset at K = 3, or an explicit subset).
         n_pos: number of residue positions.
         hc_centroids, ec_centroids: per-(position, local qubit) centroids
-            from calibrate_hc / expected_centroids.
+            from calibrate_hc / expected_centroids (built with the same K).
+        K: number of probability levels per qubit (2..5; default 3).
 
     Returns:
         dict with, per decoder (HC / EC / fixed):
@@ -277,7 +306,7 @@ def evaluate_recovery(
                     p1, hc_centroids[pos][q_local])
                 preds["EC"][pos] += classify_centroid_single(
                     p1, ec_centroids[pos][q_local])
-                preds["fixed"][pos] += classify_fixed_single(p1)
+                preds["fixed"][pos] += classify_fixed_single(p1, K=K)
 
         for name in ("HC", "EC", "fixed"):
             pos_ok_all = True
