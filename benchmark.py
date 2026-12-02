@@ -23,7 +23,7 @@ Usage examples (local Aer backends; no cloud credentials needed):
 What this benchmark measures
 ---------------------------
 For a chosen codeword set (all 27 statistical codewords, or the 20
-amino-acid codewords of the frozen Table S1 mapping), it:
+amino-acid codewords of the amino-acid mapping), it:
 
   1. runs the 9-per-position state-selective calibration circuits and derives
      hardware-calibrated (HC) centroids;
@@ -32,16 +32,14 @@ amino-acid codewords of the frozen Table S1 mapping), it:
   3. runs test circuits for every codeword (replicated across all residue
      positions) at each requested test-shot budget;
   4. classifies the sampled counts with all three decoders and reports, for
-     each shot budget and decoder, both recovery metrics defined in the
-     paper (these are NOT interchangeable - see the output field notes):
+     each shot budget and decoder, both recovery metrics (these are NOT
+     interchangeable - see the output field notes):
 
        - all_position_recovery: fraction of trials in which the codewords at
-         ALL residue positions are recovered completely (strict criterion;
-         the paper's register-width benchmark metric);
+         ALL residue positions are recovered completely (strict criterion);
        - codeword_recovery: mean over positions of the fraction of trials in
          which that position's codeword is recovered completely (for
-         n_pos == 1 this equals the per-codeword recovery fraction of the
-         paper's cross-platform benchmark).
+         n_pos == 1 this equals the per-codeword recovery fraction).
 
 Outputs: results written to the --output directory as JSON (full detail,
 including per-centroid geometry) and CSV (one summary row per
@@ -84,13 +82,11 @@ from tqeb.decoding import (
 REFERENCE_NOTES = {
     "all_position_recovery": (
         "fraction of trials with the codewords at ALL residue positions "
-        "recovered simultaneously (strict criterion; the paper's "
-        "register-width benchmark metric)"
+        "recovered simultaneously (strict criterion)"
     ),
     "codeword_recovery": (
         "mean over positions of per-position complete-codeword recovery "
-        "(equals the paper's cross-platform per-codeword recovery when "
-        "n_pos == 1)"
+        "(equals per-codeword recovery when n_pos == 1)"
     ),
 }
 
@@ -228,10 +224,10 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         },
         "metric_definitions": REFERENCE_NOTES,
         "disclaimer": (
-            "Reference implementation. NOT a reproduction of the paper's "
-            "hardware experiments; recovery values depend on the chosen "
-            "backend, noise preset, layers, and shot budgets and will differ "
-            "from the paper's reported values."
+            "Reference implementation: recovery values depend on the chosen "
+            "backend, noise preset, layers, and shot budgets, and are "
+            "configuration-dependent (illustrative, not measurements of any "
+            "specific processor)."
         ),
     }
     return {"meta": run_meta, "centroid_geometry": geometry, "sweep": sweep}

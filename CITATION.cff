@@ -1,7 +1,7 @@
 # This file is formatted to comply with the Citation File Format (CFF 1.2.0).
 # Fill in the repository URL and authors before public release.
 cff-version: 1.2.0
-message: "If you use this benchmark, please cite both this software and the accompanying paper."
+message: "If you use this benchmark, please cite this software."
 title: "Multilevel Statistical Encoding Benchmark"
 type: software
 authors:

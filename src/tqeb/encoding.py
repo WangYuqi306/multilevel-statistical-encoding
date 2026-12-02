@@ -3,21 +3,20 @@
 Two layers:
 
   1. K-agnostic level math (K = number of probability levels per qubit,
-     K = 2..5), ported from the verified multilevel_schemes experiment
-     module: preparation angles, level labels, level probabilities,
+     K = 2..5): preparation angles, level labels, level probabilities,
      fixed-decoder thresholds, and the full K^QUBITS_PER_POS codeword set.
-     The K = 3 degeneration is locked to the frozen ternary anchors by
+     The K = 3 degeneration is locked to the ternary anchors by
      test_multilevel.py (angles {0, pi/2, pi}, labels ('0','M','1'),
      thresholds (0.25, 0.75), 27 codewords).
 
-  2. The frozen ternary codebook (K = 3, the paper's encoding): 27
+  2. The ternary codebook (K = 3, the reference encoding): 27
      statistical codewords over three qubits, 20 assigned to the canonical
-     amino acids (Table S1 of the paper), 7 reserved.  The amino-acid
+     amino acids, 7 reserved.  The amino-acid
      assignment is only defined at K = 3.
 
 Encoding conventions:
   - K probability levels per qubit with P(1)_k = k/(K-1) for k = 0..K-1
-    (for the frozen K = 3: P(1) in {0, 1/2, 1});
+    (for K = 3: P(1) in {0, 1/2, 1});
   - preparation angles theta_k = 2*arcsin(sqrt(P(1)_k)):
     '0' -> 0, 'M' -> pi/2, '1' -> pi at K = 3;
   - labels: '0'/'1' edge levels, 'M' the middle level (P(1) = 0.5, odd K),
@@ -30,11 +29,12 @@ Circuits:
     via Ry(theta), followed by optional local rotation layers and Z-basis
     measurement;
   - state-selective calibration circuits: QUBITS_PER_POS*K per residue
-    position (9 for the frozen K = 3); only the target qubit encodes the
+    position (9 for K = 3); only the target qubit encodes the
     target state.
 
-Note: the decoders in tqeb.decoding and the benchmark CLI currently operate
-at K = 3 only; general-K decoding is planned for the next revision.
+Note: the decoding library is K-configurable, but the benchmark CLI
+currently runs the full pipeline at K = 3 only; CLI wiring for K != 3 is
+planned for the next revision.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def state_labels(K: int) -> list[str]:
 
     Convention: '0' -> P(1)=0, '1' -> P(1)=1, 'M' -> P(1)=0.5 (odd K),
     'A'/'B' -> other interior levels.  K = 3 returns ['0', 'M', '1'] (the
-    frozen ternary anchors).
+    ternary anchors).
     """
     if K == 2:
         return ["0", "1"]
@@ -90,7 +90,7 @@ def state_labels(K: int) -> list[str]:
 def fixed_thresholds(K: int) -> list[float]:
     """Fixed-boundary decoder thresholds (i+0.5)/(K-1), i = 0..K-2.
 
-    K = 3 gives [0.25, 0.75] (the frozen ternary boundaries).
+    K = 3 gives [0.25, 0.75] (the ternary boundaries).
     """
     if K < 2:
         raise ValueError(f"K must be >= 2, got {K}")
@@ -100,7 +100,7 @@ def fixed_thresholds(K: int) -> list[float]:
 def all_codewords(K: int) -> tuple[str, ...]:
     """All K^QUBITS_PER_POS codewords, in lexicographic label order.
 
-    K = 3 returns the 27 frozen ternary codewords in ALL_CODEWORDS order.
+    K = 3 returns the 27 ternary codewords in ALL_CODEWORDS order.
     """
     labels = state_labels(K)
     return tuple(
@@ -114,10 +114,10 @@ def _level_angles(K: int) -> dict[str, float]:
 
 
 # ============================================================
-# 2. Frozen ternary anchors (K = 3) and codebook (Table S1)
+# 2. Ternary anchors (K = 3) and codebook
 # ============================================================
 
-K = 3                           # frozen reference: probability levels per qubit
+K = 3                           # reference: probability levels per qubit
 QUBITS_PER_POS = 3              # encoding qubits (symbols) per residue position
 STATE_LABELS = tuple(state_labels(K))   # 'M' = middle level, P(1) = 0.5
 
@@ -135,10 +135,10 @@ AMINO_ACIDS = (
     "M", "N", "P", "Q", "R", "S", "T", "V", "W", "Y",
 )
 
-# Frozen codeword assignment (Table S1): the 20 'used' codewords are those
+# Codeword assignment: the 20 'used' codewords are those
 # containing at most one 'M' symbol; the 7 reserved codewords contain two or
-# three 'M' symbols.  Do not edit: hardware experiments in the paper used
-# exactly this mapping.  Only defined at K = 3.
+# three 'M' symbols.  Do not edit: this is the canonical mapping.
+# Only defined at K = 3.
 AA_TO_CODEWORD = {
     "A": "000", "C": "001", "D": "010", "E": "011",
     "F": "100", "G": "101", "H": "110", "I": "111",
@@ -157,7 +157,7 @@ RESERVED_CODEWORDS = tuple(cw for cw in ALL_CODEWORDS if cw not in CODEWORD_TO_A
 
 
 def codewords_20aa() -> tuple[str, ...]:
-    """The 20 amino-acid codewords in canonical amino-acid order (frozen)."""
+    """The 20 amino-acid codewords in canonical amino-acid order."""
     return tuple(AA_TO_CODEWORD[aa] for aa in AMINO_ACIDS)
 
 
@@ -222,7 +222,7 @@ def build_codeword_circuit(
 ) -> QuantumCircuit:
     """Build a QUBITS_PER_POS*n_pos-qubit codeword test circuit.
 
-    Every residue position encodes the SAME codeword (the paper's replicated
+    Every residue position encodes the SAME codeword (a replicated
     worst-case workload).  Each local qubit is prepared with Ry(theta),
     optionally followed by the user-supplied local layers, then measured in
     the Z basis.  No inter-position entangling gates are present.
@@ -233,7 +233,7 @@ def build_codeword_circuit(
         n_pos: number of residue positions
             (register width = QUBITS_PER_POS * n_pos).
         K: number of probability levels per qubit (2..5; the default 3 is
-            the frozen ternary encoding of the paper).
+            the ternary reference encoding).
 
     Returns:
         QuantumCircuit with QUBITS_PER_POS*n_pos qubits and classical bits.
@@ -314,7 +314,7 @@ def build_all_calibration_circuits(
 ) -> list[tuple[QuantumCircuit, int, int, str]]:
     """Build the full set of QUBITS_PER_POS*K*n_pos state-selective circuits.
 
-    (9 per residue position for the frozen ternary K = 3.)
+    (9 per residue position for K = 3.)
 
     Returns:
         List of (circuit, target_pos, target_q_local, state_label) tuples,

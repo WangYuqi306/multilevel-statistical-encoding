@@ -1,36 +1,33 @@
 # Multilevel Statistical Encoding Benchmark (TQEB)
 
 Reference implementation of the **multilevel statistical encoding** of the
-20 canonical amino acids on standard two-level qubits, accompanying the paper
-*"Compact Multilevel Statistical Encoding of the Amino Acid Alphabet on
-Quantum Hardware"*.
+20 canonical amino acids on standard two-level qubits.
 
 It provides, as a runnable benchmark:
 
 - a **K-configurable encoding core** (K = 2..5 probability levels per qubit;
-  K = 3 degenerates exactly to the paper's ternary encoding, locked by a
+  K = 3 degenerates exactly to the ternary encoding, locked by a
   test-suite gate);
-- the **frozen 27-codeword ternary codebook** (20 amino acids + 7 reserved,
-  Table S1 of the paper);
+- the **27-codeword ternary codebook** (20 amino acids + 7 reserved);
 - **state-selective calibration circuits** (9 per residue position) and
   hardware-calibrated (HC) centroids;
-- the three decoders of the paper: **HC** (hardware-calibrated), **EC**
+- the three decoders: **HC** (hardware-calibrated), **EC**
   (expected-centroid), and **fixed** (0.25/0.75 boundaries);
 - a local **Qiskit Aer** backend (ideal and noisy), with named noise presets;
-- recovery statistics with the paper's two metrics (see below).
+- recovery statistics with two complementary recovery metrics (see below).
 
-The decoders and the CLI currently operate at K = 3 only; general-K
-decoding and CLI wiring are planned for a follow-up revision.
+The decoding library is K-configurable, but the CLI currently runs the full
+pipeline at K = 3 only; CLI wiring for K != 3 is planned for a follow-up
+revision.
 
-> **Scope.** This is a reference implementation, **not** a reproduction of the
-> paper's hardware experiments. Numerical recovery values depend on the chosen
-> backend, noise preset, layers, and shot budgets, and will differ from the
-> paper's reported values, which were obtained under specific hardware
-> conditions and frozen operating points. On ideal simulators with depth-0
+> **Scope.** This is a reference implementation, **not** a calibrated model
+> of any specific processor. Numerical recovery values depend on the chosen
+> backend, noise preset, layers, and shot budgets, and will differ across
+> configurations. On ideal simulators with depth-0
 > circuits all three decoders are essentially perfect; the decoders separate
 > only under narrow centroid margins with decoder misalignment (see the demo
-> below). The paper's frozen local-transformation parameters are not part of
-> this release.
+> below). The local-rotation parameters shipped in examples/ are illustrative
+> only.
 
 ## Installation
 
@@ -75,10 +72,10 @@ definitions) and CSV (one summary row per preset x shots x decoder) in
 
 ## The two recovery metrics (not interchangeable)
 
-| metric | definition | paper usage |
+| metric | definition | when it matters |
 |---|---|---|
-| `all_position_recovery` | fraction of trials with the codewords at **all** residue positions recovered simultaneously | register-width benchmark (strictest criterion) |
-| `codeword_recovery` | mean over positions of per-position complete-codeword recovery | cross-platform per-codeword recovery (equal when `n_pos == 1`) |
+| `all_position_recovery` | fraction of trials with the codewords at **all** residue positions recovered simultaneously | strictest criterion: use when a whole multi-position register must be recovered at once |
+| `codeword_recovery` | mean over positions of per-position complete-codeword recovery | per-codeword recovery; equals the strict metric when `n_pos == 1` |
 
 ## Noise presets (`--preset`)
 
@@ -88,7 +85,7 @@ definitions) and CSV (one summary row per preset x shots x decoder) in
 | `light` / `moderate` / `heavy` | depolarizing gate error + symmetric readout error (illustrative tiers, not calibrated processor models) |
 | `asymmetric` | different 0→1 / 1→0 readout flip probabilities (2% / 15%) - displaces centroids asymmetrically, the common real-hardware source of decoder misalignment |
 
-## Demo: why calibration matters (mirrors the paper's Figure 2e, structurally)
+## Demo: why calibration matters
 
 ```bash
 python benchmark.py --preset asymmetric --layers examples/demo_layers_narrow_margin.json
@@ -107,8 +104,7 @@ consequential only when margins are narrow.
 
 ## Custom local rotation layers
 
-Depth-0 is the default. Supply your own layers (the paper's frozen parameters
-are not released) as JSON:
+Depth-0 is the default. Supply your own layers as JSON:
 
 ```json
 {"layers_per_qubit": [[{"alpha": 0.22, "phi": 1.98}],
@@ -129,6 +125,5 @@ benchmark.py         CLI entry point
 
 ## License
 
-MIT (see LICENSE). The paper's frozen experimental parameters and raw hardware
-datasets are not part of this release; the data availability policy of the
-paper applies to those.
+MIT (see LICENSE). No raw hardware datasets are included; the noise presets
+are illustrative tiers, not calibrated processor models.

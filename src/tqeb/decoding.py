@@ -1,10 +1,10 @@
 """Decoding and recovery statistics for the multilevel statistical encoding.
 
-K-configurable (K = 2..5; the default K = 3 is the paper's frozen ternary
+K-configurable (K = 2..5; the default K = 3 is the ternary reference
 encoding): every decoder accepts a K parameter and degenerates to the
-paper's ternary decoder at K = 3 (locked by tests).
+reference ternary decoder at K = 3 (locked by tests).
 
-Implements the three decoders described in the accompanying paper:
+Implements the three decoders:
 
   - HC   (hardware-calibrated): nearest-centroid classification against
          centroids measured from state-selective calibration circuits
@@ -16,17 +16,16 @@ Implements the three decoders described in the accompanying paper:
   - fixed: fixed-boundary classification against the midpoint thresholds
            (i+0.5)/(K-1) between the ideal levels (0.25 / 0.75 for K = 3).
 
-Also provides the recovery statistics used in the paper, reported separately
+Also provides the recovery statistics, reported separately
 (the two metrics are NOT interchangeable):
 
   - codeword_recovery: fraction of trials in which the codeword at a given
     residue position is recovered completely (all three symbols correct),
     averaged over positions.  For a single-position register (n_pos=1) this
-    is the per-codeword recovery fraction reported in the paper's
-    cross-platform benchmark.
+    equals the per-codeword recovery fraction.
   - all_position_recovery: fraction of trials in which the codewords at ALL
     residue positions are recovered simultaneously.  This is the strictest
-    criterion and the one used in the paper's register-width benchmark.
+    criterion (the register-width metric).
 
 Dependencies: numpy (analytic state propagation).
 """
@@ -73,9 +72,8 @@ def counts_to_p1_per_qubit(counts: dict[str, int], n_qubits: int) -> list[float]
 def classify_fixed_single(p1_hat: float, K: int = 3) -> str:
     """Fixed-boundary classification against the (i+0.5)/(K-1) thresholds.
 
-    Ties on a boundary are assigned to the interior bin, matching the
-    paper's symmetric tie-breaking convention (ported from the verified
-    multilevel_schemes module):
+    Ties on a boundary are assigned to the interior bin (the symmetric
+    tie-breaking convention):
       - p < t_0             -> lowest level;
       - p > t_{K-2}         -> highest level;
       - t_{i-1} <= p <= t_i -> interior level i (boundary values included;
@@ -198,8 +196,8 @@ def calibrate_hc(
 
     Raises:
         RuntimeError: if any calibration circuit returned empty counts
-        (fail-closed, matching the authors' experimental pipeline: degenerate
-        centroids must never silently enter the decoding statistics).
+        (fail-closed: degenerate centroids must never silently enter the
+        decoding statistics).
     """
     labels = state_labels(K)
     per_pos_centroids = [
@@ -259,7 +257,7 @@ def evaluate_recovery(
         test_results: one entry per test-circuit execution:
             (codeword_index, trial_index, counts).  The true codeword for an
             entry is codewords[codeword_index].  Entries with empty counts
-            are skipped (matching the authors' pipeline) and reported via
+            are skipped and reported via
             n_skipped.
         codewords: the active codeword list (the full K^3 book, the
             20-amino-acid subset at K = 3, or an explicit subset).
@@ -271,11 +269,11 @@ def evaluate_recovery(
     Returns:
         dict with, per decoder (HC / EC / fixed):
           - all_position_recovery: fraction of trials with every position's
-            codeword fully correct (strict criterion; the paper's
-            register-width benchmark metric).
+            codeword fully correct (strict criterion; the register-width
+            metric).
           - codeword_recovery: mean over positions of the per-position
             fraction of trials with that position's codeword fully correct
-            (the paper's cross-platform metric when n_pos == 1).
+            (equals per-codeword recovery when n_pos == 1).
           - per_qubit_accuracy: fraction of individual symbols recovered.
           - wilson_95: Wilson score 95% CI for all_position_recovery.
         plus per_position_codeword_recovery lists and trial counts.

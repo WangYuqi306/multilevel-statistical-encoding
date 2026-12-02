@@ -33,7 +33,7 @@ def test_codebook_structure():
     assert len(CODEWORD_TO_AA) == 20
 
 
-def test_frozen_constants():
+def test_reference_constants():
     assert STATE_LABELS == ("0", "M", "1")
     assert STATE_THETA["0"] == 0.0
     assert abs(STATE_THETA["M"] - math.pi / 2) < 1e-12

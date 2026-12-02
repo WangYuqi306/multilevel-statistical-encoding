@@ -67,7 +67,7 @@ def test_demo_layers_narrow_margin():
 
 
 def test_narrow_margin_asymmetric_noise_ec_fails_hc_survives():
-    """The paper's Figure 2e phenomenon, structurally (numbers differ)."""
+    """Decoder-reference misalignment under narrow margins (numbers illustrative)."""
     layers = load_layers(DEMO_LAYERS)
     sim, _ = make_backend("asymmetric", n_qubits=3, seed_simulator=7)
     rep = _run_full(sim, layers, 1, cal_shots=4000, test_shots=2000)

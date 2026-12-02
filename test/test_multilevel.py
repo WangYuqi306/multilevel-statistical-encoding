@@ -1,10 +1,8 @@
 """K-configurable encoding: multilevel level math + K=3 degeneration gate.
 
-The K-agnostic functions in tqeb.encoding are ported from the verified
-experiment-side multilevel_schemes module.  The gate tests below lock the
-K=3 degeneration to the frozen ternary anchors of the paper's encoding:
-angles {0, pi/2, pi}, labels ('0','M','1'), thresholds (0.25, 0.75), and
-the 27-codeword book.
+The gate tests below lock the K=3 degeneration to the ternary anchors of
+the reference encoding: angles {0, pi/2, pi}, labels ('0','M','1'),
+thresholds (0.25, 0.75), and the 27-codeword book.
 """
 
 import math
@@ -29,7 +27,7 @@ from tqeb.encoding import (
 )
 
 # ---------------------------------------------------------------
-# K=3 degeneration gate (must equal the frozen ternary anchors)
+# K=3 degeneration gate (must equal the ternary anchors)
 # ---------------------------------------------------------------
 
 
@@ -42,8 +40,8 @@ def test_k3_gate_labels_angles_thresholds_probs():
     assert fixed_thresholds(3) == [0.25, 0.75]
 
 
-def test_k3_gate_frozen_anchors_derive_from_level_math():
-    # the module-level frozen anchors ARE the K=3 output of the K-agnostic math
+def test_k3_gate_reference_anchors_derive_from_level_math():
+    # the module-level anchors ARE the K=3 output of the K-agnostic math
     assert tuple(state_labels(3)) == STATE_LABELS
     assert all(abs(STATE_THETA[lab] - t) < 1e-12
                for lab, t in zip(state_labels(3), encoding_angles(3)))
@@ -55,7 +53,7 @@ def test_k3_gate_codeword_book():
     assert len(ALL_CODEWORDS) == 27
 
 
-def test_k3_gate_default_circuits_use_frozen_theta():
+def test_k3_gate_default_circuits_use_reference_theta():
     layers0 = load_layers(None)
     qc = build_codeword_circuit("0M1", layers0, n_pos=1)  # default K=3
     ry = [inst.operation.params[0] for inst in qc.data
