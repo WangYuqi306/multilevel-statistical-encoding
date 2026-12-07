@@ -16,9 +16,8 @@ It provides, as a runnable benchmark:
 - a local **Qiskit Aer** backend (ideal and noisy), with named noise presets;
 - recovery statistics with two complementary recovery metrics (see below).
 
-The decoding library is K-configurable, but the CLI currently runs the full
-pipeline at K = 3 only; CLI wiring for K != 3 is planned for a follow-up
-revision.
+The CLI is K-configurable via `--levels` (K = 2..5, default 3); the
+20-amino-acid codeword set is defined only at K = 3.
 
 > **Scope.** This is a reference implementation, **not** a calibrated model
 > of any specific processor. Numerical recovery values depend on the chosen
@@ -45,6 +44,9 @@ Validated with Python 3.12 / Qiskit 2.2.3 / qiskit-aer 0.17.2.
 ```bash
 # Ideal simulator, single residue position, all 27 codewords:
 python benchmark.py --backend aer --positions 1
+
+# Four probability levels per qubit (K=4, 64 codewords):
+python benchmark.py --backend aer --levels 4 --positions 1
 
 # Three residue positions (9 qubits), 20-amino-acid codewords:
 python benchmark.py --backend aer --positions 3 --labels 20aa

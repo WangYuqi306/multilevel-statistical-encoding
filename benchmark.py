@@ -1,9 +1,12 @@
-"""Benchmark entry point: run the ternary statistical encoding benchmark.
+"""Benchmark entry point: run the multilevel statistical encoding benchmark.
 
 Usage examples (local Aer backends; no cloud credentials needed):
 
-    # Ideal simulator, single residue position, all 27 codewords:
+    # Ideal simulator, single residue position, all 27 codewords (K=3):
     python benchmark.py --backend aer --positions 1
+
+    # Four probability levels per qubit (K=4, 64 codewords):
+    python benchmark.py --backend aer --levels 4 --positions 1
 
     # Three residue positions (9 qubits), 20-amino-acid labels:
     python benchmark.py --backend aer --positions 3 --labels 20aa
@@ -22,13 +25,14 @@ Usage examples (local Aer backends; no cloud credentials needed):
 
 What this benchmark measures
 ---------------------------
-For a chosen codeword set (all 27 statistical codewords, or the 20
-amino-acid codewords of the amino-acid mapping), it:
+For a chosen number of probability levels per qubit (K = 2..5, default 3)
+and codeword set (all K^3 statistical codewords - 27 at K = 3 - or the 20
+amino-acid codewords of the amino-acid mapping, K = 3 only), it:
 
-  1. runs the 9-per-position state-selective calibration circuits and derives
-     hardware-calibrated (HC) centroids;
+  1. runs the 3K-per-position state-selective calibration circuits and
+     derives hardware-calibrated (HC) centroids;
   2. computes the analytic expected-centroid (EC) references and the fixed
-     0.25/0.75 boundaries;
+     midpoint boundaries (0.25/0.75 at K = 3);
   3. runs test circuits for every codeword (replicated across all residue
      positions) at each requested test-shot budget;
   4. classifies the sampled counts with all three decoders and reports, for
@@ -66,9 +70,11 @@ from tqeb.encoding import (
     AA_TO_CODEWORD,
     ALL_CODEWORDS,
     QUBITS_PER_POS,
+    all_codewords,
     build_all_calibration_circuits,
     build_codeword_circuit,
     load_layers,
+    state_labels,
 )
 from tqeb.backends.aer_backend import NOISE_PRESETS, make_backend, run_circuits
 from tqeb.decoding import (
@@ -93,7 +99,8 @@ REFERENCE_NOTES = {
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
-        description="Ternary statistical encoding benchmark (reference implementation)",
+        description="Multilevel statistical encoding benchmark "
+                    "(reference implementation)",
     )
     p.add_argument("--backend", default="aer", choices=["aer"],
                    help="backend adapter (currently local Aer only)")
@@ -101,8 +108,13 @@ def parse_args() -> argparse.Namespace:
                    help="noise preset for local Aer: " + ", ".join(NOISE_PRESETS))
     p.add_argument("--positions", type=int, default=1,
                    help="residue positions per register (register width = 3 x this)")
-    p.add_argument("--labels", default="27", choices=["27", "20aa"],
-                   help="codeword set: all 27, or the 20 amino-acid codewords")
+    p.add_argument("--levels", type=int, default=3, choices=[2, 3, 4, 5],
+                   help="probability levels per qubit K (default 3)")
+    p.add_argument("--labels", default="full",
+                   choices=["full", "27", "20aa"],
+                   help="codeword set: 'full' (all K^3 codewords), '27' "
+                        "(K=3 alias of full), or '20aa' (the 20 amino-acid "
+                        "codewords, K=3 only)")
     p.add_argument("--codewords", default=None, metavar="CW[,CW...]",
                    help="explicit codeword subset instead of --labels, e.g. "
                         "'0M1' or '000,0M1,111' (smoke tests, pilot runs; "
@@ -123,28 +135,38 @@ def parse_args() -> argparse.Namespace:
     return p.parse_args()
 
 
-def active_codewords(label_mode: str, codeword_subset: str | None) -> list[str]:
+def active_codewords(label_mode: str, codeword_subset: str | None,
+                     K: int = 3) -> list[str]:
     if codeword_subset is not None:
         requested = [cw.strip() for cw in codeword_subset.split(",") if cw.strip()]
-        valid = set(ALL_CODEWORDS)
+        valid = set(all_codewords(K))
         invalid = [cw for cw in requested if cw not in valid]
         if invalid:
+            labels = state_labels(K)
+            example = labels[0] + labels[K // 2] + labels[K - 1]
             raise ValueError(
                 f"invalid codeword(s) {invalid}; each must be 3 symbols "
-                f"over {{0, M, 1}} (e.g. '0M1')"
+                f"over {{{', '.join(labels)}}} at K={K} (e.g. '{example}')"
             )
         if not requested:
             raise ValueError("--codewords given but empty")
         return requested
     if label_mode == "27":
-        return list(ALL_CODEWORDS)
+        if K != 3:
+            raise ValueError("label set '27' is only defined at K=3; use 'full'")
+        label_mode = "full"
+    if label_mode == "full":
+        return list(all_codewords(K))
+    if K != 3:
+        raise ValueError("the 20-amino-acid codeword set is only defined at K=3")
     return [AA_TO_CODEWORD[aa] for aa in sorted(AA_TO_CODEWORD)]
 
 
 def run_benchmark(args: argparse.Namespace) -> dict:
     n_pos = args.positions
     n_qubits = n_pos * QUBITS_PER_POS
-    codewords = active_codewords(args.labels, args.codewords)
+    K = args.levels
+    codewords = active_codewords(args.labels, args.codewords, K)
     layers = load_layers(args.layers)
 
     # ---- backend ----
@@ -152,7 +174,7 @@ def run_benchmark(args: argparse.Namespace) -> dict:
                                      seed_simulator=args.seed)
 
     # ---- calibration (HC centroids) ----
-    cal_circuits = build_all_calibration_circuits(layers, n_pos=n_pos)
+    cal_circuits = build_all_calibration_circuits(layers, n_pos=n_pos, K=K)
     cal_counts = run_circuits(sim, [c for c, _, _, _ in cal_circuits],
                               shots=args.cal_shots)
     cal_results = [
@@ -160,10 +182,10 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         for (c, tp, tq, st), cnt in zip(cal_circuits, cal_counts)
     ]
     hc_centroids = calibrate_hc(cal_results, n_pos=n_pos,
-                                calibration_shots=args.cal_shots)
+                                calibration_shots=args.cal_shots, K=K)
 
     # ---- EC centroids (analytic) ----
-    ec_centroids = expected_centroids(layers, n_pos=n_pos)
+    ec_centroids = expected_centroids(layers, n_pos=n_pos, K=K)
 
     # ---- centroid geometry ----
     geometry = {
@@ -187,14 +209,14 @@ def run_benchmark(args: argparse.Namespace) -> dict:
 
     # ---- test sweep ----
     sweep: list[dict] = []
-    circuits = [build_codeword_circuit(cw, layers, n_pos) for cw in codewords]
+    circuits = [build_codeword_circuit(cw, layers, n_pos, K=K) for cw in codewords]
     for shots in args.test_shots:
         test_results = []
         for trial in range(args.trials):
             counts_list = run_circuits(sim, circuits, shots=shots)
             test_results += [(i, trial, c) for i, c in enumerate(counts_list)]
         report = evaluate_recovery(test_results, codewords, n_pos,
-                                    hc_centroids, ec_centroids)
+                                   hc_centroids, ec_centroids, K=K)
         report["test_shots"] = shots
         sweep.append(report)
 
@@ -204,7 +226,9 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         "backend": backend_meta,
         "n_positions": n_pos,
         "active_qubits": n_qubits,
-        "labels": ("subset" if args.codewords else args.labels),
+        "levels": K,
+        "labels": ("subset" if args.codewords else
+                   ("full" if args.labels in ("full", "27") else args.labels)),
         "n_codewords": len(codewords),
         "codewords": codewords,
         "layers_file": str(args.layers) if args.layers else None,
@@ -244,9 +268,9 @@ def write_outputs(result: dict, out_dir: Path, stem: str) -> tuple[Path, Path]:
     with csv_path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow([
-            "backend", "noise_preset", "labels", "n_positions", "active_qubits",
-            "n_codewords", "test_shots", "calibration_shots", "trials",
-            "decoder", "all_position_recovery", "codeword_recovery",
+            "backend", "noise_preset", "labels", "levels", "n_positions",
+            "active_qubits", "n_codewords", "test_shots", "calibration_shots",
+            "trials", "decoder", "all_position_recovery", "codeword_recovery",
             "per_qubit_accuracy", "wilson_95_lo", "wilson_95_hi",
         ])
         for rep in result["sweep"]:
@@ -255,7 +279,8 @@ def write_outputs(result: dict, out_dir: Path, stem: str) -> tuple[Path, Path]:
                 lo, hi = d["wilson_95"]
                 w.writerow([
                     meta["backend"]["backend"], meta["backend"]["noise_preset"],
-                    meta["labels"], meta["n_positions"], meta["active_qubits"],
+                    meta["labels"], meta["levels"], meta["n_positions"],
+                    meta["active_qubits"],
                     meta["n_codewords"], rep["test_shots"],
                     meta["calibration_shots"], meta["trials_per_codeword"],
                     name, f"{d['all_position_recovery']:.6f}",
@@ -269,10 +294,11 @@ def write_outputs(result: dict, out_dir: Path, stem: str) -> tuple[Path, Path]:
 def print_summary(result: dict) -> None:
     meta = result["meta"]
     print("=" * 72)
-    print("TERNARY STATISTICAL ENCODING BENCHMARK (reference implementation)")
+    print("MULTILEVEL STATISTICAL ENCODING BENCHMARK (reference implementation)")
     print("=" * 72)
     print(f"backend          : {meta['backend']['backend']} "
           f"({meta['backend']['noise_description'] or 'no noise'})")
+    print(f"levels           : K = {meta['levels']}")
     print(f"register         : {meta['n_positions']} position(s), "
           f"{meta['active_qubits']} active qubits")
     print(f"codewords        : {meta['n_codewords']} ({meta['labels']})")
