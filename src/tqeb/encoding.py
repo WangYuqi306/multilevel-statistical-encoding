@@ -3,7 +3,7 @@
 Two layers:
 
   1. K-agnostic level math (K = number of probability levels per qubit,
-     K = 2..5): preparation angles, level labels, level probabilities,
+     K = 2..MAX_LEVELS): preparation angles, level labels, level probabilities,
      fixed-decoder thresholds, and the full K^QUBITS_PER_POS codeword set.
      The K = 3 degeneration is locked to the ternary anchors by
      test_multilevel.py (angles {0, pi/2, pi}, labels ('0','M','1'),
@@ -31,10 +31,6 @@ Circuits:
   - state-selective calibration circuits: QUBITS_PER_POS*K per residue
     position (9 for K = 3); only the target qubit encodes the
     target state.
-
-Note: the decoding library is K-configurable, but the benchmark CLI
-currently runs the full pipeline at K = 3 only; CLI wiring for K != 3 is
-planned for the next revision.
 """
 
 from __future__ import annotations
@@ -47,8 +43,12 @@ from pathlib import Path
 from qiskit import QuantumCircuit
 
 # ============================================================
-# 1. K-agnostic level math (K = 2..5)
+# 1. K-agnostic level math (K = 2..MAX_LEVELS)
 # ============================================================
+
+# Upper bound on the number of levels per qubit: codewords are fixed-length
+# strings of single-character level labels, so K cannot exceed the 26 letters.
+MAX_LEVELS = 26
 
 
 def encoding_angles(K: int) -> list[float]:
@@ -57,15 +57,15 @@ def encoding_angles(K: int) -> list[float]:
     P(1) = sin^2(theta_k/2) = k/(K-1) is uniform on [0, 1]; the minimum
     ideal centroid gap is 1/(K-1).  K = 3 gives {0, pi/2, pi}.
     """
-    if K < 2:
-        raise ValueError(f"K must be >= 2, got {K}")
+    if not 2 <= K <= MAX_LEVELS:
+        raise ValueError(f"K must be in 2..{MAX_LEVELS}, got {K}")
     return [2.0 * math.asin(math.sqrt(k / (K - 1))) for k in range(K)]
 
 
 def state_probs(K: int) -> list[float]:
     """Ideal P(1) values k/(K-1) for the K levels, ascending."""
-    if K < 2:
-        raise ValueError(f"K must be >= 2, got {K}")
+    if not 2 <= K <= MAX_LEVELS:
+        raise ValueError(f"K must be in 2..{MAX_LEVELS}, got {K}")
     return [k / (K - 1) for k in range(K)]
 
 
@@ -75,6 +75,10 @@ def state_labels(K: int) -> list[str]:
     Convention: '0' -> P(1)=0, '1' -> P(1)=1, 'M' -> P(1)=0.5 (odd K),
     'A'/'B' -> other interior levels.  K = 3 returns ['0', 'M', '1'] (the
     ternary anchors).
+
+    K = 2..5 keep their mnemonic labels; K = 6..26 use the first K letters
+    ('A'..'Z'), so a codeword stays a fixed-length string of single
+    characters (e.g. K = 20 -> 'A'..'T', codewords like 'ABT').
     """
     if K == 2:
         return ["0", "1"]
@@ -84,7 +88,12 @@ def state_labels(K: int) -> list[str]:
         return ["0", "A", "B", "1"]      # A = 1/3, B = 2/3
     if K == 5:
         return ["0", "A", "M", "B", "1"]  # A = 1/4, M = 1/2, B = 3/4
-    raise ValueError(f"K={K} is not supported; K must be one of 2, 3, 4, 5")
+    if 6 <= K <= MAX_LEVELS:
+        return [chr(ord("A") + i) for i in range(K)]
+    raise ValueError(
+        f"K={K} is not supported; K must be in 2..{MAX_LEVELS} "
+        f"(labels are single characters)"
+    )
 
 
 def fixed_thresholds(K: int) -> list[float]:
@@ -92,8 +101,8 @@ def fixed_thresholds(K: int) -> list[float]:
 
     K = 3 gives [0.25, 0.75] (the ternary boundaries).
     """
-    if K < 2:
-        raise ValueError(f"K must be >= 2, got {K}")
+    if not 2 <= K <= MAX_LEVELS:
+        raise ValueError(f"K must be in 2..{MAX_LEVELS}, got {K}")
     return [(i + 0.5) / (K - 1) for i in range(K - 1)]
 
 
@@ -232,7 +241,7 @@ def build_codeword_circuit(
         layers_per_qubit: per-local-qubit rotation layers (see load_layers).
         n_pos: number of residue positions
             (register width = QUBITS_PER_POS * n_pos).
-        K: number of probability levels per qubit (2..5; the default 3 is
+        K: number of probability levels per qubit (2..MAX_LEVELS; the default 3 is
             the ternary reference encoding).
 
     Returns:
@@ -279,7 +288,7 @@ def build_calibration_circuit(
         state_label: one of the K level labels (see state_labels).
         layers_per_qubit: per-local-qubit rotation layers (see load_layers).
         n_pos: number of residue positions.
-        K: number of probability levels per qubit (2..5; default 3).
+        K: number of probability levels per qubit (2..MAX_LEVELS; default 3).
     """
     labels = state_labels(K)
     angles = _level_angles(K)
@@ -300,7 +309,7 @@ def build_calibration_circuit(
             if pos == target_pos and q_local == target_q_local:
                 theta = angles[state_label]
             else:
-                theta = angles["0"]  # |0> preparation ('0' is the P(1)=0 edge level for every K)
+                theta = angles[labels[0]]  # |0> preparation: the P(1)=0 edge level
             qc.ry(theta, q_global)
             _apply_layers(qc, q_global, layers_per_qubit[q_local])
             qc.measure(q_global, q_global)

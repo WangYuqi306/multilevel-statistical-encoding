@@ -1,6 +1,6 @@
 """Decoding and recovery statistics for the multilevel statistical encoding.
 
-K-configurable (K = 2..5; the default K = 3 is the ternary reference
+K-configurable (K = 2..MAX_LEVELS; the default K = 3 is the ternary reference
 encoding): every decoder accepts a K parameter and degenerates to the
 reference ternary decoder at K = 3 (locked by tests).
 
@@ -188,7 +188,7 @@ def calibrate_hc(
         n_pos: number of residue positions.
         calibration_shots: shots used per calibration circuit (recorded for
             provenance only).
-        K: number of probability levels per qubit (2..5; default 3; must
+        K: number of probability levels per qubit (2..MAX_LEVELS; default 3; must
             match the K used to build the calibration circuits).
 
     Returns:
@@ -264,7 +264,7 @@ def evaluate_recovery(
         n_pos: number of residue positions.
         hc_centroids, ec_centroids: per-(position, local qubit) centroids
             from calibrate_hc / expected_centroids (built with the same K).
-        K: number of probability levels per qubit (2..5; default 3).
+        K: number of probability levels per qubit (2..MAX_LEVELS; default 3).
 
     Returns:
         dict with, per decoder (HC / EC / fixed):

@@ -25,6 +25,7 @@ from tqeb.encoding import (
     state_labels,
     state_probs,
 )
+from benchmark import active_codewords
 
 # ---------------------------------------------------------------
 # K=3 degeneration gate (must equal the ternary anchors)
@@ -88,11 +89,81 @@ def test_all_codewords_lexicographic_order():
 
 def test_unsupported_k_rejected():
     with pytest.raises(ValueError):
-        state_labels(6)
+        state_labels(27)          # beyond the 26 single-character labels
+    with pytest.raises(ValueError):
+        encoding_angles(27)
     with pytest.raises(ValueError):
         encoding_angles(1)
     with pytest.raises(ValueError):
         fixed_thresholds(0)
+
+
+# ---------------------------------------------------------------
+# High-K extension: K = 6..26 (generic single-character labels)
+# ---------------------------------------------------------------
+
+
+def test_k_above_five_uses_generic_letter_labels():
+    assert state_labels(6) == ["A", "B", "C", "D", "E", "F"]
+    for K in range(6, 27):
+        labels = state_labels(K)
+        assert len(labels) == K
+        assert len(set(labels)) == K            # single-character and unique
+        assert all(len(lab) == 1 for lab in labels)
+
+
+def test_k20_level_math():
+    labels = state_labels(20)
+    assert labels[:3] == ["A", "B", "C"] and labels[-1] == "T"
+    probs = state_probs(20)
+    assert probs[0] == 0.0 and probs[-1] == 1.0
+    assert all(abs(a - b) < 1e-12
+               for a, b in zip(probs, [k / 19 for k in range(20)]))
+    thresholds = fixed_thresholds(20)
+    assert len(thresholds) == 19
+    assert all(abs(a - b) < 1e-12
+               for a, b in zip(thresholds, [(i + 0.5) / 19 for i in range(19)]))
+    # uniform level spacing 1/(K-1) survives the angle round trip
+    assert all(abs(math.sin(t / 2) ** 2 - k / 19) < 1e-12
+               for k, t in enumerate(encoding_angles(20)))
+
+
+def test_k20_codeword_book_size_and_order():
+    book = all_codewords(20)
+    assert len(book) == 20 ** 3
+    assert book[0] == "AAA"
+    assert book[1] == "AAB"
+    assert book[20] == "ABA"
+    assert book[-1] == "TTT"
+
+
+def test_k20_codeword_circuit_statevector():
+    layers0 = load_layers(None)
+    qc = build_codeword_circuit("ABT", layers0, n_pos=1, K=20)
+    bare = qc.remove_final_measurements(inplace=False)
+    probs = Statevector(bare).probabilities_dict()
+    probs20 = state_probs(20)
+    expected = [probs20[0], probs20[1], probs20[19]]   # A -> 0, B -> 1/19, T -> 1
+    got = [sum(v for bs, v in probs.items() if bs[2 - q] == "1") for q in range(3)]
+    assert all(abs(a - b) < 1e-9 for a, b in zip(expected, got))
+
+
+def test_k20_calibration_circuit_count():
+    layers0 = load_layers(None)
+    assert len(build_all_calibration_circuits(layers0, n_pos=1, K=20)) == 60
+
+
+def test_k20_symbol_validation():
+    layers0 = load_layers(None)
+    # 'ABC' is a valid K=20 codeword (levels A, B, C)
+    build_codeword_circuit("ABC", layers0, n_pos=1, K=20)
+    with pytest.raises(ValueError):
+        build_codeword_circuit("ABZ", layers0, n_pos=1, K=20)  # 'Z' beyond 'T'
+    with pytest.raises(ValueError):
+        build_codeword_circuit("A0C", layers0, n_pos=1, K=20)  # '0' not a K=20 label
+    # the 20-amino-acid set stays K=3-only at the CLI layer
+    with pytest.raises(ValueError):
+        active_codewords("20aa", None, 20)
 
 
 # ---------------------------------------------------------------

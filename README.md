@@ -5,7 +5,7 @@ Reference implementation of the **multilevel statistical encoding** of the
 
 It provides, as a runnable benchmark:
 
-- a **K-configurable encoding core** (K = 2..5 probability levels per qubit;
+- a **K-configurable encoding core** (K = 2..26 probability levels per qubit;
   K = 3 degenerates exactly to the ternary encoding, locked by a
   test-suite gate);
 - the **27-codeword ternary codebook** (20 amino acids + 7 reserved);
@@ -16,8 +16,21 @@ It provides, as a runnable benchmark:
 - a local **Qiskit Aer** backend (ideal and noisy), with named noise presets;
 - recovery statistics with two complementary recovery metrics (see below).
 
-The CLI is K-configurable via `--levels` (K = 2..5, default 3); the
+The CLI is K-configurable via `--levels` (K = 2..26, default 3); the
 20-amino-acid codeword set is defined only at K = 3.
+
+Levels are labelled with single characters: K = 2..5 keep the mnemonic
+labels (`'0'`, `'M'`, `'1'`, `'A'`, `'B'`); K = 6..26 use the first K
+letters (`K = 20` gives `'A'..'T'`, so codewords look like `'ABT'`). The
+26-letter ceiling comes from codewords being fixed-length label strings.
+
+> **High-K note.** The ideal centroid spacing is 1/(K-1), so K = 20 leaves
+> only 0.053 between adjacent levels. At 2000 shots the binomial standard
+> error on P(1) is about 0.011 (comfortable), but at 100 shots it is about
+> 0.05 -- the same order as the spacing. High-K runs are therefore expected
+> to be near-perfect on the ideal simulator and to degrade sharply as shots
+> drop or noise is added; the codeword universe also grows as K^3 (8000 at
+> K = 20), so use `--codewords` for smoke tests.
 
 > **Scope.** This is a reference implementation, **not** a calibrated model
 > of any specific processor. Numerical recovery values depend on the chosen

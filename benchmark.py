@@ -25,7 +25,7 @@ Usage examples (local Aer backends; no cloud credentials needed):
 
 What this benchmark measures
 ---------------------------
-For a chosen number of probability levels per qubit (K = 2..5, default 3)
+For a chosen number of probability levels per qubit (K = 2..26, default 3)
 and codeword set (all K^3 statistical codewords - 27 at K = 3 - or the 20
 amino-acid codewords of the amino-acid mapping, K = 3 only), it:
 
@@ -69,6 +69,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 from tqeb.encoding import (
     AA_TO_CODEWORD,
     ALL_CODEWORDS,
+    MAX_LEVELS,
     QUBITS_PER_POS,
     all_codewords,
     build_all_calibration_circuits,
@@ -108,8 +109,10 @@ def parse_args() -> argparse.Namespace:
                    help="noise preset for local Aer: " + ", ".join(NOISE_PRESETS))
     p.add_argument("--positions", type=int, default=1,
                    help="residue positions per register (register width = 3 x this)")
-    p.add_argument("--levels", type=int, default=3, choices=[2, 3, 4, 5],
-                   help="probability levels per qubit K (default 3)")
+    p.add_argument("--levels", type=int, default=3,
+                   choices=list(range(2, MAX_LEVELS + 1)),
+                   help=f"probability levels per qubit K, 2..{MAX_LEVELS} "
+                        f"(default 3)")
     p.add_argument("--labels", default="full",
                    choices=["full", "27", "20aa"],
                    help="codeword set: 'full' (all K^3 codewords), '27' "
