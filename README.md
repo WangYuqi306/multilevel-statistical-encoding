@@ -3,6 +3,11 @@
 Reference implementation of the **multilevel statistical encoding** of the
 20 canonical amino acids on standard two-level qubits.
 
+> **Package name.** `tqeb` abbreviates the original *ternary* (three-state)
+> encoding benchmark this library grew out of; the name is kept for import
+> brevity. The library itself is K-configurable (K = 2..26), not
+> ternary-only.
+
 It provides, as a runnable benchmark:
 
 - a **K-configurable encoding core** (K = 2..26 probability levels per qubit;
