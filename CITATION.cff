@@ -6,7 +6,7 @@ title: "Multilevel Statistical Encoding Benchmark"
 type: software
 authors:
   - alias: "fill-in"
-version: 0.1.0
+version: 0.2.0
 license: MIT
 repository-code: "https://github.com/fill-in/multilevel-statistical-encoding"
 keywords:

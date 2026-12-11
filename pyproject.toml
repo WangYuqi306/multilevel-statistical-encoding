@@ -4,7 +4,7 @@ build-backend = "flit_core.buildapi"
 
 [project]
 name = "tqeb"
-version = "0.1.0"
+version = "0.2.0"
 description = "Multilevel Statistical Encoding Benchmark: reference implementation of K-configurable statistical encoding of the amino-acid alphabet on quantum hardware (ternary K=3 pipeline)"
 readme = "README.md"
 license = { file = "LICENSE" }
