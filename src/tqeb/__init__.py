@@ -1,4 +1,4 @@
-"""Multilevel Statistical Encoding Benchmark (TQEB).
+"""Multilevel Statistical Encoding Benchmark.
 
 Reference implementation of the multilevel statistical encoding of the
 20 canonical amino acids: the ternary (K=3) 27-codeword codebook,

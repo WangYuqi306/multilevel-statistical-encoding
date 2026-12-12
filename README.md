@@ -1,4 +1,4 @@
-# Multilevel Statistical Encoding Benchmark (TQEB)
+# Multilevel Statistical Encoding Benchmark
 
 Reference implementation of the **multilevel statistical encoding** of the
 20 canonical amino acids on standard two-level qubits.
@@ -50,6 +50,8 @@ letters (`K = 20` gives `'A'..'T'`, so codewords look like `'ABT'`). The
 
 ```bash
 pip install -e .            # package install (recommended)
+# or, to also run the notebook tutorial (adds jupyter and matplotlib):
+pip install -e ".[notebook]"
 # or: pip install -r requirements.txt  and run benchmark.py directly
 pytest                       # run the test suite
 ```
@@ -79,6 +81,9 @@ python benchmark.py --backend aer --preset asymmetric \
 
 # Shot sweep:
 python benchmark.py --backend aer --positions 1 --test-shots 100 500 1000 2000
+
+# Independent trials per codeword and shot budget:
+python benchmark.py --backend aer --positions 1 --test-shots 1000 --trials 5
 ```
 
 Outputs: JSON (full detail: centroid geometry, per-decoder metrics with
@@ -89,6 +94,25 @@ definitions) and CSV (one summary row per preset x shots x decoder) in
 > Windows PowerShell note: quote comma-separated values, e.g.
 > `--codewords "000,0M1,111"` (unquoted, PowerShell interprets the list as an
 > array and mangles leading zeros).
+
+> **Seeds and trials.** Every run draws fresh shots: each run takes a new
+> seed from a reproducible sequence seeded by `--seed`, so a benchmark is
+> replayed exactly from the same `--seed`, and `--trials N` gives N
+> independent samples per codeword and shot budget. `--random-seeds`
+> replaces the sequence with random seeds, which are recorded in the JSON
+> output under `meta.seeds`.
+
+## Tutorial
+
+`notebooks/quickstart.ipynb` runs the same procedure step by step in a
+Jupyter notebook: levels and codebook, circuits, the three decoders, the
+calibration demo, a shot sweep, the two recovery metrics and a K = 4 run.
+Open it from the repository root:
+
+```bash
+pip install -e ".[notebook]"
+jupyter notebook notebooks/quickstart.ipynb
+```
 
 ## The two recovery metrics (not interchangeable)
 
@@ -113,9 +137,11 @@ python benchmark.py --preset asymmetric --layers examples/demo_layers_narrow_mar
 
 The example layers compress the analytic centroid margin to ~0.10; asymmetric
 readout then displaces the measured centroids. Result: **HC** (calibrated)
-recovers ~1.0, **EC** (expected centroids) degrades to ~0.6-0.75, **fixed**
-boundaries fail almost completely - and increasing test shots does not repair
-EC, because the error is a decoder-reference misalignment, not sampling noise.
+recovers ~1.0, **EC** (expected centroids) plateaus near 0.63, and **fixed**
+boundaries fail almost completely. Extra test shots remove the sampling part
+of the EC loss (~0.49 at 100 shots vs ~0.63 at 2000 with `--trials 20`) but
+not the systematic part: the error is a decoder-reference misalignment, so
+EC stays well below HC at every shot budget.
 
 The converse also holds: with depth-0 circuits (ideal margin 0.5), even heavy
 symmetric noise leaves EC at ~1.0, because the affine distortion
@@ -140,6 +166,7 @@ src/tqeb/            encoding.py (K-configurable level math, codebook, circuits)
                      backends/aer_backend.py (ideal + noisy local simulation)
 test/                pytest suite (mirrors src structure)
 examples/            demo_layers_narrow_margin.json
+notebooks/           quickstart.ipynb (end-to-end tutorial)
 benchmark.py         CLI entry point
 ```
 

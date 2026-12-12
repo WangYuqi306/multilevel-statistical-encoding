@@ -5,3 +5,4 @@ results/
 dist/
 build/
 *.egg-info/
+.ipynb_checkpoints/
