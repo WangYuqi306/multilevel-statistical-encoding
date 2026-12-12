@@ -56,6 +56,7 @@ import argparse
 import csv
 import json
 import platform
+import random
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -133,6 +134,10 @@ def parse_args() -> argparse.Namespace:
                    help="test trials per codeword per shot budget (default 1)")
     p.add_argument("--seed", type=int, default=0,
                    help="simulator seed (reproducibility)")
+    p.add_argument("--random-seeds", action="store_true",
+                   help="draw a random simulator seed for every run instead of "
+                        "the reproducible sequence derived from --seed; the "
+                        "seeds used are written to the JSON output")
     p.add_argument("--output", type=Path, default=Path("results"),
                    help="output directory for JSON/CSV results")
     return p.parse_args()
@@ -175,11 +180,21 @@ def run_benchmark(args: argparse.Namespace) -> dict:
     # ---- backend ----
     sim, backend_meta = make_backend(args.preset, n_qubits=n_qubits,
                                      seed_simulator=args.seed)
+    seeds = {
+        "policy": "random" if args.random_seeds else "sequence",
+        "simulator_seed": None if args.random_seeds else args.seed,
+        "calibration": None,
+        "test": [],
+    }
+
+    def draw_seed():
+        return random.randrange(2 ** 32) if args.random_seeds else None
 
     # ---- calibration (HC centroids) ----
     cal_circuits = build_all_calibration_circuits(layers, n_pos=n_pos, K=K)
+    seeds["calibration"] = draw_seed()
     cal_counts = run_circuits(sim, [c for c, _, _, _ in cal_circuits],
-                              shots=args.cal_shots)
+                              shots=args.cal_shots, seed=seeds["calibration"])
     cal_results = [
         (tp, tq, st, cnt)
         for (c, tp, tq, st), cnt in zip(cal_circuits, cal_counts)
@@ -215,9 +230,13 @@ def run_benchmark(args: argparse.Namespace) -> dict:
     circuits = [build_codeword_circuit(cw, layers, n_pos, K=K) for cw in codewords]
     for shots in args.test_shots:
         test_results = []
+        shot_seeds = []
         for trial in range(args.trials):
-            counts_list = run_circuits(sim, circuits, shots=shots)
+            shot_seeds.append(draw_seed())
+            counts_list = run_circuits(sim, circuits, shots=shots,
+                                       seed=shot_seeds[-1])
             test_results += [(i, trial, c) for i, c in enumerate(counts_list)]
+        seeds["test"].append(shot_seeds)
         report = evaluate_recovery(test_results, codewords, n_pos,
                                    hc_centroids, ec_centroids, K=K)
         report["test_shots"] = shots
@@ -238,6 +257,7 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         "calibration_shots": args.cal_shots,
         "calibration_circuits": len(cal_circuits),
         "trials_per_codeword": args.trials,
+        "seeds": seeds,
         "circuit_shot_executions": {
             "calibration": len(cal_circuits) * args.cal_shots,
             "test_per_shot_budget": [

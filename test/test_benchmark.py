@@ -14,7 +14,8 @@ import benchmark as bm
 def _args(**overrides):
     base = dict(backend="aer", preset="none", positions=1, levels=3,
                 labels="27", codewords=None, layers=None, cal_shots=500,
-                test_shots=[100], trials=1, seed=0, output=None)
+                test_shots=[100], trials=1, seed=0, random_seeds=False,
+                output=None)
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -84,3 +85,14 @@ def test_write_outputs(tmp_path):
     assert rows[0]["decoder"] == "HC"
     assert float(rows[0]["all_position_recovery"]) == 1.0
     assert rows[0]["levels"] == "3"
+
+
+def test_run_benchmark_records_seed_policy():
+    sequence = bm.run_benchmark(_args(trials=2))["meta"]["seeds"]
+    assert sequence == {"policy": "sequence", "simulator_seed": 0,
+                        "calibration": None, "test": [[None, None]]}
+    random_seeds = bm.run_benchmark(_args(trials=2, random_seeds=True))["meta"]["seeds"]
+    assert random_seeds["policy"] == "random"
+    assert isinstance(random_seeds["calibration"], int)
+    assert len(random_seeds["test"][0]) == 2
+    assert all(isinstance(seed, int) for seed in random_seeds["test"][0])

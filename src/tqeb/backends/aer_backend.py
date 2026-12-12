@@ -24,6 +24,8 @@ misalignment becomes consequential only when centroid margins are narrow.
 
 from __future__ import annotations
 
+import random
+
 from qiskit_aer import AerSimulator
 from qiskit_aer.noise import (
     NoiseModel,
@@ -136,6 +138,10 @@ def make_backend(
         else AerSimulator(seed_simulator=seed_simulator)
     )
     label = (preset_name or "none").lower()
+    # Seed stream for the per-run seeds drawn by run_circuits.
+    sim._tqeb_seed_rng = (
+        random.Random(seed_simulator) if seed_simulator is not None else None
+    )
     meta = {
         "backend": f"aer-{label}",
         "noise_preset": label,
@@ -151,8 +157,30 @@ def run_circuits(
     sim: AerSimulator,
     circuits: list,
     shots: int,
+    seed: int | None = None,
 ) -> list[dict[str, int]]:
-    """Run all circuits in a single Aer job and return one counts dict each."""
-    job = sim.run(circuits, shots=shots)
+    """Run all circuits in a single Aer job and return one counts dict each.
+
+    Args:
+        sim: simulator returned by make_backend.
+        circuits: circuits to run as one job.
+        shots: measurement shots per circuit.
+        seed: simulator seed used for this call. When omitted, each call
+            draws a fresh seed from the stream seeded by the simulator seed
+            given to make_backend. Repeated calls on one backend therefore
+            return independent samples, while the whole sequence is replayed
+            from that seed. Without a backend seed the sampling is random.
+
+    Note: a simulator seeded once at construction returns the same counts
+    for every run with the same circuits and shots, so repeating a run
+    without drawing a new seed does not add independent trials. Seeds are
+    drawn from a stream rather than incremented, because adjacent integer
+    seeds give strongly correlated samples.
+    """
+    if seed is None:
+        rng = getattr(sim, "_tqeb_seed_rng", None)
+        if rng is not None:
+            seed = rng.randrange(2 ** 32)
+    job = sim.run(circuits, shots=shots, seed_simulator=seed)
     result = job.result()
     return [result.get_counts(i) for i in range(len(circuits))]
