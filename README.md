@@ -52,6 +52,8 @@ letters (`K = 20` gives `'A'..'T'`, so codewords look like `'ABT'`). The
 pip install -e .            # package install (recommended)
 # or, to also run the notebook tutorial (adds jupyter and matplotlib):
 pip install -e ".[notebook]"
+# or, to also run on TianYan quantum hardware (adds cqlib 1.3.x):
+pip install -e ".[hardware]"
 # or: pip install -r requirements.txt  and run benchmark.py directly
 pytest                       # run the test suite
 ```
@@ -84,12 +86,98 @@ python benchmark.py --backend aer --positions 1 --test-shots 100 500 1000 2000
 
 # Independent trials per codeword and shot budget:
 python benchmark.py --backend aer --positions 1 --test-shots 1000 --trials 5
+
+# Cloud hardware (requires .[hardware] and per-provider credentials):
+python benchmark.py --backend tianyan176 --positions 1 --codewords 0M1 --test-shots 100
+python benchmark.py --backend ibm_marrakesh --positions 1
+python benchmark.py --backend aws_garnet --positions 1
+python benchmark.py --backend aws_sv1 --positions 1   # Braket statevector simulator
 ```
 
-Outputs: JSON (full detail: centroid geometry, per-decoder metrics with
-Wilson 95% CIs, circuit-shot accounting, software versions, metric
-definitions) and CSV (one summary row per preset x shots x decoder) in
-`--output` (default `results/`).
+Each run is written to its own subdirectory of `--output` (default
+`results/`), named `<start time>_<backend>` (local start time of the run,
+`YYYYMMDD-HHMMSS`). It holds `benchmark.json` (full detail: centroid
+geometry, per-decoder metrics with Wilson 95% CIs, circuit-shot accounting,
+timing, circuit statistics, software versions, metric definitions) and
+`benchmark.csv` (one summary row per preset x shots x decoder).
+
+The JSON `meta` block records, per run:
+
+- `active_qubits` and `circuits`: qubit count, depth, gate count and gate
+  types of the calibration and test circuits (logical circuits as built,
+  before backend transpilation; depth includes the measurements);
+- `timing`: start and end time, total wall time, and the wall time of the
+  calibration and of each test shot budget. Backends that report it
+  (LQCloud, IBM, AWS Braket) also give `tasks`: provider-reported queue and
+  execution time summed over the submitted tasks. Backends that do not
+  report it (Aer, TianYan) record the wall times only.
+
+**Raw counts and qubit mapping.** On hardware backends the measured counts
+of every circuit are written to `raw_counts.json` in the run directory as
+each result arrives. The file is the raw record of the run: per-codeword
+results, error counts per position and trial averages can all be derived
+from it together with the centroids in `benchmark.json`. The device qubit
+used for every circuit qubit is recorded under `meta.backend.qubit_mapping`.
+
+**Retries and resume.** Circuits are
+submitted in batches of `--batch-size` (default 36). When circuits end up
+without a result, only those are resubmitted up to `--max-retries` times,
+waiting `--retry-delay` and twice `--retry-delay` alternately (defaults 3
+and 30 s). Circuits that still have no result after every batch are
+resubmitted in `--recovery-rounds` further rounds (default 5, each after a
+60 s wait; `0` disables them). A run stops when circuits still have no result
+after the last recovery round. Rerun the same command with
+`--resume <run directory>` to reuse the results saved in that directory's
+`raw_counts.json` and submit only the missing circuits; the settings must
+be the same. Without `--resume` every circuit is run again. Results of a
+resumed run come from two sessions, so the device may have drifted between
+them.
+
+### Hardware backends
+
+The cloud backends all use the same `run_circuits` contract, but each connects
+through its own SDK and credential chain:
+
+**TianYan** (`--backend tianyan176` / `tianyan287`) — `cqlib` SDK. Pin the SDK
+to the 1.3.x line (cqlib 2.x dropped `TianYanPlatform`):
+
+```bash
+pip install -e ".[hardware]" "cqlib>=1.3.6,<2.0"
+```
+
+Set the login key via `TIANYAN_KEY` or `--tianyan-key`. Circuits are lowered
+to TianYan's QCIS instruction set, logical qubits are mapped onto an available
+linear chain of physical qubits, and each circuit is polled with a timeout
+(`--query-timeout`, default 300 s).
+
+**IBM** (`--backend ibm_marrakesh` / `ibm_kingston`) — `qiskit-ibm-runtime`
+SamplerV2. Authenticates through the standard Qiskit Runtime token chain (a
+saved account or `QISKIT_IBM_TOKEN`). Circuits are transpiled to the target
+with `initial_layout` and submitted as one batch.
+
+**AWS Braket** (`--backend aws_garnet` / `aws_forte1` / `aws_sv1`) —
+`qiskit-braket-provider`. Authenticates through the standard AWS credential
+chain; the region is `--aws-region` or `AWS_DEFAULT_REGION`. Each circuit is
+submitted as a separate Braket task. Bitstring order differs per device and is
+handled per-device (Garnet reversed, SV1 / Forte-1 not).
+
+**LQCloud** (`--backend lqcloud_mq02` / `lqcloud_agate100`) — `lqcloud`
+SDK. The SDK reads `LQCLOUD_API_KEY` (or `LQCLOUD_TOKEN`) first; `--lqcloud-key`
+is used only when no such environment variable is set. By default every circuit
+is submitted as its own single-circuit task and the SDK handles the polling
+(`--lqcloud-timeout`, default 1800 s per task). `--lqcloud-batch` submits all
+circuits of a run as one batch task instead; batch tasks need a subscription
+tier that supports them, otherwise the server answers `HTTP 403`. The circuits
+use single-qubit gates only, so they can run on any set of device qubits:
+`--lqcloud-layout Q0,Q1,...` lists the device qubit of every circuit qubit in
+circuit order (for three positions, e.g. `0,1,2,5,6,7,10,11,12`). Use it to
+avoid device qubits that fail or read poorly; the chosen qubits are recorded
+in the JSON output under `meta.backend.layout`.
+
+For all hardware backends, `--seed` / `--random-seeds` do not apply: every
+measurement is an independent physical sample. `aws_sv1` is the Braket
+statevector simulator and is useful as a free pilot path before running real
+hardware.
 
 > Windows PowerShell note: quote comma-separated values, e.g.
 > `--codewords "000,0M1,111"` (unquoted, PowerShell interprets the list as an

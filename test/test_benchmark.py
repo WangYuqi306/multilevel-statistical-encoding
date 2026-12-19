@@ -3,6 +3,7 @@
 import argparse
 import csv
 import json
+from datetime import datetime
 
 import pytest
 
@@ -15,7 +16,7 @@ def _args(**overrides):
     base = dict(backend="aer", preset="none", positions=1, levels=3,
                 labels="27", codewords=None, layers=None, cal_shots=500,
                 test_shots=[100], trials=1, seed=0, random_seeds=False,
-                output=None)
+                output=None, max_retries=0, retry_delay=0.0, resume=False)
     base.update(overrides)
     return argparse.Namespace(**base)
 
@@ -73,10 +74,13 @@ def test_run_benchmark_ideal(tmp_path):
     assert meta["software"]["qiskit"]
 
 
-def test_write_outputs(tmp_path):
-    args = _args()
-    result = bm.run_benchmark(args)
-    json_path, csv_path = bm.write_outputs(result, tmp_path, "stem")
+def test_write_outputs_uses_one_directory_per_run(tmp_path):
+    result = bm.run_benchmark(_args())
+    json_path, csv_path = bm.write_outputs(result, tmp_path)
+    started = result["meta"]["timing"]["started_at"]
+    run_dir = tmp_path / f"{started[0:4]}{started[5:7]}{started[8:10]}-{started[11:13]}{started[14:16]}{started[17:19]}_aer-none"
+    assert json_path == run_dir / "benchmark.json"
+    assert csv_path == run_dir / "benchmark.csv"
     data = json.loads(json_path.read_text(encoding="utf-8"))
     assert data["meta"]["n_codewords"] == 27
     with csv_path.open(encoding="utf-8") as f:
@@ -85,6 +89,206 @@ def test_write_outputs(tmp_path):
     assert rows[0]["decoder"] == "HC"
     assert float(rows[0]["all_position_recovery"]) == 1.0
     assert rows[0]["levels"] == "3"
+
+
+def test_run_benchmark_records_timing_and_circuit_stats():
+    meta = bm.run_benchmark(_args(test_shots=[100, 500]))["meta"]
+    timing = meta["timing"]
+    assert "tasks" not in timing  # Aer reports no queue or execution time
+    assert datetime.fromisoformat(timing["started_at"]) <= \
+        datetime.fromisoformat(timing["finished_at"])
+    assert timing["total_seconds"] >= sum(timing["test_seconds"])
+    assert timing["calibration_seconds"] > 0
+    assert len(timing["test_seconds"]) == 2
+    for kind, count in (("calibration", 9), ("test", 27)):
+        stats = meta["circuits"][kind]
+        assert stats["n_qubits"] == 3
+        assert stats["depth"] == 2  # one Ry layer and one measurement layer
+        assert stats["gate_count"] == 3
+        assert stats["gate_types"] == {"ry": 3}
+    assert meta["active_qubits"] == 3
+
+
+def test_checkpointed_run_resubmits_only_the_unfinished_circuits():
+    class PartialError(RuntimeError):
+        def __init__(self, results):
+            super().__init__("1 task failed")
+            self.results = results
+
+    submitted = []
+
+    def run_fn(circuits, shots, seed=None):
+        submitted.append(list(circuits))
+        if len(submitted) == 1:
+            raise PartialError([{"0": 1}, None])
+        return [{"1": 1} for _ in circuits]
+
+    checkpoint = bm.Checkpoint(None, resume=False)
+    results = bm.checkpointed_run(run_fn, ["a", "b"], 100, "calibration:100",
+                                 checkpoint, max_retries=2)
+    assert results == [{"0": 1}, {"1": 1}]
+    assert submitted == [["a", "b"], ["b"]]
+    assert checkpoint.calls == {"calibration:100": [{"0": 1}, {"1": 1}]}
+
+
+def test_checkpoint_file_is_the_raw_record_and_the_resume_source(tmp_path):
+    settings = ["tianyan176", 1, 3, ["0M1"], None, 1, None]
+    earlier = tmp_path / "20260101-120000_tianyan176"
+    earlier.mkdir()
+    stored = [{"0": 1}]
+    bm.Checkpoint(earlier / bm.RAW_COUNTS_FILE, settings=settings).store(
+        "calibration:100", stored)
+    saved = json.loads((earlier / bm.RAW_COUNTS_FILE).read_text(encoding="utf-8"))
+    assert saved == {"_settings": settings, "calibration:100": stored}
+
+    def run_fn(circuits, shots, seed=None):
+        raise AssertionError("must not be called when every result is stored")
+
+    later = tmp_path / "20260101-130000_tianyan176"
+    resumed = bm.Checkpoint(later / bm.RAW_COUNTS_FILE, resume=earlier,
+                            settings=settings)
+    assert resumed.calls == {"calibration:100": stored}
+    assert bm.checkpointed_run(run_fn, ["a"], 100, "calibration:100", resumed) == stored
+    # The earlier file is only read, never rewritten.
+    assert not later.exists()
+    assert json.loads(
+        (earlier / bm.RAW_COUNTS_FILE).read_text(encoding="utf-8")) == saved
+
+    # Without --resume a leftover file of the same run directory is dropped.
+    same = later / bm.RAW_COUNTS_FILE
+    same.parent.mkdir()
+    same.write_text(json.dumps({"_settings": settings, "test:100:0": [{"0": 1}]}),
+                    encoding="utf-8")
+    fresh = bm.Checkpoint(same, settings=settings)
+    assert fresh.results("test:100:0", 1) == [None]
+    fresh.store("test:100:0", [{"1": 1}])
+    assert json.loads(same.read_text(encoding="utf-8")) == {
+        "_settings": settings, "test:100:0": [{"1": 1}]}
+
+
+def test_resume_rejects_other_settings_and_a_missing_file(tmp_path):
+    settings = ["lqcloud_mq02", 3, 3, [], None, 1, [0, 1, 2]]
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    bm.Checkpoint(run_dir / bm.RAW_COUNTS_FILE, settings=settings).store(
+        "calibration:100", [{"0": 1}])
+
+    with pytest.raises(SystemExit, match="other settings"):
+        bm.Checkpoint(None, resume=run_dir, settings=settings[:-1] + [None])
+    with pytest.raises(SystemExit, match="does not exist"):
+        bm.Checkpoint(None, resume=tmp_path / "missing", settings=settings)
+
+
+def test_checkpointed_run_stops_after_the_last_retry():
+    attempts = []
+
+    def run_fn(circuits, shots, seed=None):
+        attempts.append(list(circuits))
+        raise RuntimeError("backend down")
+
+    with pytest.raises(RuntimeError, match="backend down"):
+        bm.checkpointed_run(run_fn, ["a"], 10, "test:10:0", bm.Checkpoint(None, False),
+                            max_retries=2, retry_delay=0.0)
+    assert attempts == [["a"]] * 3
+
+
+def test_checkpointed_run_submits_in_batches():
+    submitted = []
+
+    def run_fn(circuits, shots, seed=None):
+        submitted.append(list(circuits))
+        return [{"1": 1} for _ in circuits]
+
+    results = bm.checkpointed_run(
+        run_fn, ["a", "b", "c", "d", "e"], 10, "test:10:0",
+        bm.Checkpoint(None, False), batch_size=2)
+    # One batch is waited for before the next is submitted.
+    assert submitted == [["a", "b"], ["c", "d"], ["e"]]
+    assert results == [{"1": 1}] * 5
+
+
+def test_retries_wait_alternating_delays(monkeypatch):
+    waits = []
+    monkeypatch.setattr(bm.time, "sleep", waits.append)
+
+    def run_fn(circuits, shots, seed=None):
+        raise RuntimeError("backend down")
+
+    with pytest.raises(RuntimeError, match="backend down"):
+        bm.checkpointed_run(run_fn, ["a"], 10, "test:10:0", bm.Checkpoint(None, False),
+                            max_retries=3, retry_delay=30.0)
+    assert waits == [30.0, 60.0, 30.0]
+
+
+def test_recovery_rounds_resubmit_what_is_still_missing(monkeypatch):
+    waits = []
+    monkeypatch.setattr(bm.time, "sleep", waits.append)
+    submitted = []
+
+    class PartialError(RuntimeError):
+        def __init__(self, results):
+            super().__init__("1 task failed")
+            self.results = results
+
+    def run_fn(circuits, shots, seed=None):
+        submitted.append(list(circuits))
+        # "b" fails until the second recovery round.
+        if len(submitted) < 3:
+            raise PartialError([{"0": 1} if c == "a" else None for c in circuits])
+        return [{"1": 1} for _ in circuits]
+
+    checkpoint = bm.Checkpoint(None, False)
+    results = bm.checkpointed_run(run_fn, ["a", "b"], 10, "test:10:0", checkpoint,
+                                  max_retries=0, recovery_rounds=2,
+                                  recovery_wait=60.0)
+    assert results == [{"0": 1}, {"1": 1}]
+    # Batch round, then one submission per recovery round; "a" is not resent.
+    assert submitted == [["a", "b"], ["b"], ["b"]]
+    assert waits == [60.0, 60.0]
+
+
+def test_recovery_rounds_are_bounded(monkeypatch):
+    monkeypatch.setattr(bm.time, "sleep", lambda seconds: None)
+    submitted = []
+
+    def run_fn(circuits, shots, seed=None):
+        submitted.append(list(circuits))
+        raise RuntimeError("backend down")
+
+    with pytest.raises(RuntimeError, match="after 1 retr.* and 2 recovery"):
+        bm.checkpointed_run(run_fn, ["a"], 10, "test:10:0", bm.Checkpoint(None, False),
+                            max_retries=1, retry_delay=0.0, recovery_rounds=2)
+    # (1 + max_retries) submissions per round, for the batch and each recovery round.
+    assert submitted == [["a"]] * 6
+
+
+def test_checkpointed_run_stores_each_circuit_as_it_arrives(tmp_path):
+    stored = []
+
+    class Sampler:
+        on_result = None
+
+    sampler = Sampler()
+
+    def run_fn(circuits, shots, seed=None):
+        for i, counts in enumerate([{"0": 1}, {"1": 1}]):
+            sampler.on_result(i, counts)
+        return [{"0": 1}, {"1": 1}]
+
+    path = tmp_path / "run.json"
+    original_store = bm.Checkpoint.store
+    bm.Checkpoint.store = lambda self, call_id, results: (
+        original_store(self, call_id, results), stored.append(list(results)))
+    try:
+        checkpoint = bm.Checkpoint(path, resume=False)
+        results = bm.checkpointed_run(run_fn, ["a", "b"], 10, "calibration:10",
+                                      checkpoint, sampler=sampler)
+    finally:
+        bm.Checkpoint.store = original_store
+    # The first result was on disk before the run finished.
+    assert stored[0] == [{"0": 1}, None]
+    assert results == [{"0": 1}, {"1": 1}]
+    assert sampler.on_result is None
 
 
 def test_run_benchmark_records_seed_policy():
