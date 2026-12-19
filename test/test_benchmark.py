@@ -300,3 +300,58 @@ def test_run_benchmark_records_seed_policy():
     assert isinstance(random_seeds["calibration"], int)
     assert len(random_seeds["test"][0]) == 2
     assert all(isinstance(seed, int) for seed in random_seeds["test"][0])
+
+
+def test_checkpoint_atomic_write(tmp_path):
+    """Checkpoint contents remain correct after repeated writes."""
+    path = tmp_path / bm.RAW_COUNTS_FILE
+    settings = ["tianyan176", 3]
+    checkpoint = bm.Checkpoint(path, settings=settings)
+
+    checkpoint.store("calibration:2000", [{"000": 2000}])
+    checkpoint.store("test:2000:0", [{"111": 2000}])
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+
+    assert saved == {
+        "_settings": settings,
+        "calibration:2000": [{"000": 2000}],
+        "test:2000:0": [{"111": 2000}],
+    }
+
+
+def test_checkpoint_atomic_write_no_tmp_file(tmp_path):
+    """A successful atomic write leaves no temporary file."""
+    path = tmp_path / bm.RAW_COUNTS_FILE
+    checkpoint = bm.Checkpoint(path, settings=[])
+
+    checkpoint.store("test:100:0", [{"0": 100}])
+
+    tmp_file = path.with_suffix(path.suffix + ".tmp")
+
+    assert path.is_file()
+    assert not tmp_file.exists()
+
+
+def test_checkpoint_atomic_write_preserves_previous_file(
+    tmp_path, monkeypatch
+):
+    """A failed replacement preserves the previous checkpoint."""
+    path = tmp_path / bm.RAW_COUNTS_FILE
+    checkpoint = bm.Checkpoint(path, settings=[])
+
+    checkpoint.store("test:100:0", [{"0": 100}])
+    original = path.read_bytes()
+
+    def fail_replace(self, target):
+        raise OSError("simulated replacement failure")
+
+    monkeypatch.setattr(type(path), "replace", fail_replace)
+
+    with pytest.raises(OSError, match="simulated replacement failure"):
+        checkpoint.store("test:100:0", [{"1": 100}])
+
+    assert path.read_bytes() == original
+
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["test:100:0"] == [{"0": 100}]

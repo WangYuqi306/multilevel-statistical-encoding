@@ -262,10 +262,13 @@ class Checkpoint:
         self.calls[call_id] = results
         if self.path is not None:
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(
+            # Write to a temporary file before replacing the checkpoint.
+            tmp_path = self.path.with_suffix(self.path.suffix + ".tmp")
+            tmp_path.write_text(
                 json.dumps({"_settings": self.settings, **self.calls}),
                 encoding="utf-8",
             )
+            tmp_path.replace(self.path)
 
 
 def checkpointed_run(run_fn, circuits, shots, call_id, checkpoint, seed=None,
