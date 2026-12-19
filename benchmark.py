@@ -129,6 +129,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument('--backend', default='aer', choices=['aer'] + list(TIANYAN_DEVICES) + list(IBM_DEVICES) + list(BRAKET_DEVICES) + list(LQCLOUD_DEVICES), help='backend to run on: aer (local simulator), or a cloud processor (tianyan*, ibm_*, aws_*, lqcloud_*)')
     p.add_argument('--preset', default='none', help='noise preset for the local Aer simulator: ' + ', '.join(NOISE_PRESETS))
     p.add_argument('--tianyan-key', default=None, help='login key for TianYan (defaults to the TIANYAN_KEY environment variable; needed for the tianyan176 and tianyan287 backends)')
+    p.add_argument('--tianyan-layout', default=None, help='comma-separated physical qubits in logical order')
     p.add_argument('--aws-region', default=None, help='AWS region for the Braket backends (defaults to AWS_DEFAULT_REGION, then the device default)')
     p.add_argument('--lqcloud-key', default=None, help='API key for LQCloud (defaults to the LQCLOUD_API_KEY environment variable; needed for the lqcloud_* backends)')
     p.add_argument('--lqcloud-timeout', type=int, default=1800, help='time to wait for each LQCloud job, in seconds (default 1800)')
@@ -384,6 +385,16 @@ def run_benchmark(args: argparse.Namespace) -> dict:
     codewords = active_codewords(args.labels, args.codewords, K)
     layers = load_layers(args.layers)
 
+    fixed_mapping = None
+    layout = getattr(args, "tianyan_layout", None)
+    if layout is not None:
+        if args.backend not in TIANYAN_DEVICES:
+            raise ValueError("--tianyan-layout requires a TianYan backend")
+        physical = [int(q.strip()) for q in layout.split(",")]
+        if len(physical) != n_qubits or len(set(physical)) != n_qubits or min(physical) < 0:
+            raise ValueError("--tianyan-layout must contain one distinct nonnegative ID per logical qubit")
+        fixed_mapping = dict(enumerate(physical))
+
     # ---- backend ----
     if args.backend == "aer":
         sim, backend_meta = make_backend(args.preset, n_qubits=n_qubits,
@@ -409,6 +420,7 @@ def run_benchmark(args: argparse.Namespace) -> dict:
                 shots=args.cal_shots,
                 query_timeout=args.query_timeout,
                 n_qubits=n_qubits,
+                fixed_mapping=fixed_mapping,
             )
             hardware_runner = run_tianyan_circuits
         elif args.backend in IBM_DEVICES:
@@ -469,6 +481,8 @@ def run_benchmark(args: argparse.Namespace) -> dict:
     path = None
     settings = [args.backend, n_pos, K, codewords, layers, args.trials,
                 getattr(args, "lqcloud_layout", None)]
+    if fixed_mapping is not None:
+        settings.append({"tianyan_layout": list(fixed_mapping.values())})
     if args.backend != "aer":
         if args.resume:
             resumed_from = str(Path(args.resume))

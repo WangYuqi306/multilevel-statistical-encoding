@@ -99,7 +99,7 @@ class TianYanSampler:
 
     def __init__(self, platform, adjacency, shots=2000,
                  query_timeout=QUERY_TIMEOUT_SECONDS,
-                 poll_interval=5.0, max_polls=60):
+                 poll_interval=5.0, max_polls=60, fixed_mapping=None):
         self.platform = platform
         self.adjacency = adjacency
         self.shots = shots
@@ -113,6 +113,8 @@ class TianYanSampler:
         self.on_result = None
         # ``{circuit qubit: device qubit}`` of the circuits last run.
         self.qubit_mapping = None
+        self.fixed_mapping = dict(fixed_mapping) if fixed_mapping is not None else None
+        self.on_raw_result = None
 
     # -- logical -> physical mapping --------------------------------------
     def _map_qubits_to_topology(self, circuit: QuantumCircuit) -> dict[int, int]:
@@ -157,6 +159,23 @@ class TianYanSampler:
                 f"(longest {len(chain)}, {len(available)} qubits available)"
             )
         return {i: chain[i] for i in range(n)}
+
+    def _validate_mapping(self, circuit, mapping):
+        if set(mapping) != set(range(circuit.num_qubits)):
+            raise ValueError("fixed mapping must cover every logical qubit")
+        if len(set(mapping.values())) != len(mapping):
+            raise ValueError("fixed mapping contains duplicate physical qubits")
+        if not set(mapping.values()).issubset(self.adjacency):
+            raise ValueError("fixed mapping contains unavailable physical qubits")
+        for instr in circuit.data:
+            if instr.operation.name in ("barrier", "measure"):
+                continue
+            if len(instr.qubits) == 2:
+                a, b = [mapping[circuit.find_bit(q).index] for q in instr.qubits]
+                if b not in self.adjacency[a]:
+                    raise ValueError(f"unavailable coupling Q{a}-Q{b}")
+            elif len(instr.qubits) > 2:
+                raise ValueError("unsupported multi-qubit operation")
 
     # -- Qiskit -> QCIS ----------------------------------------------------
     def _qiskit_to_qcis(self, circuit: QuantumCircuit, mapping: dict[int, int]) -> str:
@@ -296,13 +315,21 @@ class TianYanSampler:
                     basis_gates=_BASIS_GATES,
                     optimization_level=1,
                 )
-                mapping = self._map_qubits_to_topology(lowered)
+                if self.fixed_mapping is None:
+                    mapping = self._map_qubits_to_topology(lowered)
+                else:
+                    mapping = self.fixed_mapping.copy()
+                    self._validate_mapping(lowered, mapping)
                 # Kept for the run record: the device qubit of every circuit
                 # qubit, which TianYan chooses anew on every run.
                 self.qubit_mapping = mapping
                 qcis = self._qiskit_to_qcis(lowered, mapping)
                 query_id = self.platform.submit_experiment(qcis, num_shots=n_shots)
                 data = self._poll_result(query_id)
+                if self.on_raw_result is not None:
+                    self.on_raw_result({"circuit_index": i, "query_id": query_id,
+                                        "mapping": mapping.copy(), "qcis": qcis,
+                                        "requested_shots": n_shots, "response": data})
                 counts = self._parse_counts(data, circuit.num_qubits, n_shots)
                 if not counts:
                     raise ValueError(
@@ -346,6 +373,7 @@ def make_tianyan_backend(
     shots: int = 2000,
     query_timeout: int = QUERY_TIMEOUT_SECONDS,
     n_qubits: int | None = None,
+    fixed_mapping: dict[int, int] | None = None,
 ) -> tuple[TianYanSampler, dict]:
     """Connect to a TianYan processor and return ``(sampler, metadata)``.
 
@@ -407,7 +435,8 @@ def make_tianyan_backend(
         adjacency.setdefault(qj, []).append(qi)
 
     sampler = TianYanSampler(
-        platform, adjacency, shots=shots, query_timeout=query_timeout
+        platform, adjacency, shots=shots, query_timeout=query_timeout,
+        fixed_mapping=fixed_mapping
     )
 
     meta = {
