@@ -74,6 +74,45 @@ class TestBiasPlan(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 bb.parse_args(args)
 
+    def test_lqcloud_cli_pair_guard_and_fixed_layout(self):
+        base = ["--backend", "lqcloud_mq02", "--profile", "pair", "--positions", "1",
+                "--lqcloud-layout", "2,0,1"]
+        a = bb.parse_args(base)
+        self.assertTrue(a.dry_run)
+        self.assertEqual(a.layout, [2,0,1])
+        self.assertEqual((a.max_retries, a.recovery_rounds), (0, 0))
+        explicit = bb.parse_args(base+["--max-retries", "2", "--recovery-rounds", "1"])
+        self.assertEqual((explicit.max_retries, explicit.recovery_rounds), (2,1))
+        self.assertFalse(bb.parse_args(base + ["--execute", "--output", "foo"]).dry_run)
+        self.assertEqual(bb.parse_args(base + ["--backend", "lqcloud_agate100"]).layout, [2,0,1])
+        for extra in (["--profile", "screen"], ["--lqcloud-layout", "0,1,24"],
+                      ["--lqcloud-layout", "0,0,1"], ["--lqcloud-layout", "0,1,-1"],
+                      ["--lqcloud-layout", "0,1"], ["--tianyan-layout", "0,1,2"],
+                      ["--lqcloud-timeout", "0"], ["--backend", "aer"],
+                      ["--execute", "--dry-run"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                bb.parse_args(base + extra)
+
+    def test_lqcloud_settings_exclude_key_and_match_layout(self):
+        base = ["--backend", "lqcloud_mq02", "--profile", "pair", "--positions", "1",
+                "--lqcloud-layout", "0,1,2"]
+        a = bb.parse_args(base + ["--lqcloud-key", "not-a-real-key"])
+        settings = bb.settings_for(a, [[],[],[]], ["0M1"])
+        self.assertNotIn("not-a-real-key", json.dumps(settings))
+        self.assertEqual(settings, bb.settings_for(bb.parse_args(base), [[],[],[]], ["0M1"]))
+        for extra in (["--lqcloud-layout", "2,1,0"], ["--backend", "lqcloud_agate100"],
+                      ["--lqcloud-batch"], ["--b", "1"], ["--cal-shots", "1000"]):
+            self.assertNotEqual(settings,
+                                bb.settings_for(bb.parse_args(base+extra), [[],[],[]], ["0M1"]))
+
+    def test_lqcloud_readout_expected_orientation(self):
+        from scripts.verify_lqcloud_readout import expected_readout
+        self.assertTrue(expected_readout({"001": 9, "000": 1}, "001", 10)["passed"])
+        self.assertFalse(expected_readout({"100": 9, "000": 1}, "001", 10)["passed"])
+        self.assertFalse(expected_readout({"001": 5, "000": 5}, "001", 10)["passed"])
+        with self.assertRaises(ValueError):
+            expected_readout({"001": 9}, "001", 10)
+
     def test_native_insertion_order_without_qiskit(self):
         class Circuit:
             def __init__(self):
@@ -261,6 +300,90 @@ class TestIntegration(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertIsNone(bb.run_benchmark(args))
             factory.assert_not_called()
+
+    def test_lqcloud_dry_run_no_connection_and_budget(self):
+        args = bb.parse_args(["--backend", "lqcloud_mq02", "--profile", "pair",
+                              "--tau", str(math.pi/32), "--b", "1",
+                              "--lqcloud-layout", "0,1,2,3,4,5,6,7,8",
+                              "--layers", "results/lqcloud_layers_v4_large.json",
+                              "--test-shots", "2000"])
+        with patch("tqeb.backends.lqcloud.make_lqcloud_backend") as factory:
+            with contextlib.redirect_stdout(io.StringIO()) as captured:
+                self.assertIsNone(bb.run_benchmark(args))
+            factory.assert_not_called()
+            self.assertIn('"circuit_shots": 188000', captured.getvalue())
+            self.assertIn("gate check passed", captured.getvalue())
+
+    def test_lqcloud_partial_checkpoint_raw_indices_and_resume(self):
+        # Use the real adapter with a fake provider; one task returns
+        # fractional counts, then succeeds on resume. No SDK/cloud access.
+        from tqeb.backends.lqcloud import LQCloudSampler
+        import sys
+        import types
+
+        class FakeCircuit:
+            def __init__(self, *regs):
+                pass
+
+            def __getattr__(self, name):
+                return lambda *args: None
+
+        class FakeBackend:
+            def __init__(self, results):
+                self.results = iter(results)
+                self.runs = []
+
+            def run(self, program, shots=None):
+                self.runs.append((program, shots))
+                counts = next(self.results)
+                return SimpleNamespace(job_id=f"task-{len(self.runs)}",
+                                       result=lambda **kw: SimpleNamespace(
+                                           get_counts=lambda: counts, metadata={}))
+
+        fake_sdk = types.ModuleType("lqcloud")
+        fake_sdk.QuantumCircuit = FakeCircuit
+
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)/"lqcloud"
+            args = ["--backend","lqcloud_mq02","--profile","pair","--positions","1",
+                    "--codewords","0M1","--lqcloud-layout","2,0,1","--cal-shots","20",
+                    "--test-shots","10","--batch-size","3","--execute",
+                    "--max-retries","0","--recovery-rounds","0"]
+            # OFF cal: 9 circuits, one malformed. All other OFF cal
+            # circuits must survive; resume requests only index 1.
+            prefix = [{"000":20}, {"000":20.0}] + [{"000":20} for _ in range(7)]
+            sampler = LQCloudSampler(FakeBackend(prefix), reverse_counts=True,
+                                     layout=[2,0,1], strict_counts=True)
+            with patch.dict(sys.modules, {"lqcloud": fake_sdk}), patch(
+                    "tqeb.backends.lqcloud.make_lqcloud_backend",
+                    return_value=(sampler, {"backend":"lqcloud_mq02","simulator":False})) as factory:
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError):
+                    bb.run_benchmark(bb.parse_args(args+["--output",str(out)]))
+                self.assertTrue(factory.call_args.kwargs["strict_counts"])
+                self.assertEqual(factory.call_args.kwargs["layout"], [2,0,1])
+                raw = json.loads((out/"raw_counts.json").read_text())
+                self.assertIsNone(raw["OFF:calibration:20"][1])
+                self.assertEqual(sum(x is not None for x in raw["OFF:calibration:20"]),8)
+                invalid = [json.loads(line) for line in (out/"lqcloud_raw.jsonl").read_text().splitlines()
+                           if json.loads(line)["event"] == "invalid_counts"]
+                self.assertEqual(invalid[0]["original_circuit_index"],1)
+                self.assertEqual(invalid[0]["sdk_counts"],{"000":20.0})
+                self.assertFalse((out/"bias_benchmark.json").exists())
+                sampler.backend = FakeBackend([{"000":20}, {"000":10}] +
+                                               [{"000":20} for _ in range(9)] + [{"000":10}])
+                with contextlib.redirect_stdout(io.StringIO()):
+                    result = bb.run_benchmark(bb.parse_args(args+["--resume",str(out)]))
+                self.assertEqual(len(sampler.backend.runs),12)
+                self.assertEqual(result["meta"]["backend"]["qubit_mapping"], [2,0,1])
+                self.assertEqual(result["meta"]["counts_source"], "lqcloud_sdk_counts_unverified")
+                self.assertEqual(result["meta"]["raw_provider_file"], "lqcloud_raw.jsonl")
+                records = [json.loads(line) for line in (out/"lqcloud_raw.jsonl").read_text().splitlines()]
+                off_cal = [r for r in records if r["call_id"]=="OFF:calibration:20"
+                           and r["event"]=="result"]
+                self.assertEqual(sorted(r["original_circuit_index"] for r in off_cal), list(range(9)))
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                    bb.run_benchmark(bb.parse_args(args+["--lqcloud-layout","0,1,2","--resume",str(out)]))
+                self.assertEqual(factory.call_count,2)
 
     def test_mocked_hardware_checkpoint_and_raw_log(self):
         class FakeSampler:

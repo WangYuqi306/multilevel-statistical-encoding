@@ -1,4 +1,4 @@
-"""Experiment A / Day 2B: controlled longitudinal-bias encoding benchmark.
+"""Experiment A / Days 2B–2C: controlled longitudinal-bias encoding benchmark.
 
 Circuit order: Ry(encoding) -> U(tau, phi_z=b*tau) -> original Rz/Rx
 layers -> Z measurement. Apply the same evolution to ALL qubits, including
@@ -12,8 +12,11 @@ Examples (run at repository root):
     python benchmark_bias.py --backend tianyan176 --profile pair --b 0.5 \
         --tianyan-layout 0,6,12,7,1,8,2,9,3 --test-shots 2000 --dry-run
 
+    python benchmark_bias.py --backend lqcloud_mq02 --profile pair --tau 0.09817477042468103 --b 1 \
+        --lqcloud-layout 0,1,2,3,4,5,6,7,8 --test-shots 2000 --dry-run
+
 Hardware is dry-run by default; --execute is required. Direct, independent
-shot acquisitions only until TianYan readout provenance has been verified.
+shot acquisitions only. Provider count provenance is not inferred from totals.
 """
 
 from __future__ import annotations
@@ -38,6 +41,10 @@ SCHEMA = "bias-benchmark-v1"
 INSERTION = "after_encoding_before_local_layers"
 DECODERS = ("EC", "HC-Frozen", "HC-Recalibrated")
 DIAGNOSTIC = "EC-Frozen"
+LQCLOUD_BACKENDS = {"lqcloud_mq02": 24, "lqcloud_agate100": 100}
+HARDWARE_BACKENDS = ("tianyan176", *LQCLOUD_BACKENDS)
+RAW_PROVIDER_FILES = {"tianyan176": "tianyan_raw.jsonl",
+                      **dict.fromkeys(LQCLOUD_BACKENDS, "lqcloud_raw.jsonl")}
 
 
 @dataclass(frozen=True)
@@ -88,15 +95,17 @@ def off_reference(condition, conditions):
     return matches[0]
 
 
-def parse_layout(value, n_qubits):
+def parse_layout(value, n_qubits, option="--tianyan-layout", capacity=None):
     if not value:
-        raise ValueError("TianYan requires --tianyan-layout")
+        raise ValueError(f"hardware requires {option}")
     try:
         ids = [int(x.strip()) for x in value.split(",")]
     except ValueError as exc:
         raise ValueError("layout must be comma-separated integer IDs") from exc
     if len(ids) != n_qubits or len(set(ids)) != n_qubits or min(ids) < 0:
         raise ValueError("layout must contain one distinct nonnegative ID per logical qubit")
+    if capacity is not None and max(ids) >= capacity:
+        raise ValueError(f"layout ID outside configured device range 0..{capacity - 1}")
     return ids
 
 
@@ -223,7 +232,7 @@ def recovery(test_results, codewords, n_pos, ec, frozen, recalibrated, ec_off,
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--backend", choices=("exact", "aer", "tianyan176"), default="exact")
+    p.add_argument("--backend", choices=("exact", "aer", *HARDWARE_BACKENDS), default="exact")
     p.add_argument("--profile", choices=("screen", "pair"), default="screen")
     p.add_argument("--tau", type=float, default=None, help="pair only; default pi/4 radians")
     p.add_argument("--b", type=float, default=None, help="pair only; default +0.5")
@@ -237,16 +246,31 @@ def parse_args(argv=None):
     p.add_argument("--trials", type=int, default=1)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--tianyan-layout")
+    p.add_argument("--lqcloud-layout", help="fixed logical-to-device qubit IDs")
+    p.add_argument("--lqcloud-key", help="optional key; prefer LQCLOUD_API_KEY environment variable")
+    p.add_argument("--lqcloud-timeout", type=int, default=None,
+                   help="seconds per job (default 1800)")
+    p.add_argument("--lqcloud-batch", action="store_true",
+                   help="SDK batch task (requires appropriate subscription)")
     p.add_argument("--query-timeout", type=int, default=300)
-    p.add_argument("--max-retries", type=int, default=3)
+    p.add_argument("--max-retries", type=int, default=None,
+                   help="default 0 for LQCloud, 3 otherwise")
     p.add_argument("--retry-delay", type=float, default=30)
     p.add_argument("--batch-size", type=int, default=36)
-    p.add_argument("--recovery-rounds", type=int, default=5)
+    p.add_argument("--recovery-rounds", type=int, default=None,
+                   help="default 0 for LQCloud, 5 otherwise")
     p.add_argument("--output", type=Path, help="fresh output directory (must not exist)")
-    p.add_argument("--resume", type=Path, help="resume same TianYan directory and settings")
+    p.add_argument("--resume", type=Path, help="resume same hardware directory and settings")
     p.add_argument("--dry-run", action="store_true")
-    p.add_argument("--execute", action="store_true", help="explicitly enable TianYan submissions")
+    p.add_argument("--execute", action="store_true", help="explicitly enable hardware submissions")
     a = p.parse_args(argv)
+    # A timed-out cloud task may still execute and incur charges. For new
+    # LQCloud runs default to manual audit/resume, not blind resubmission.
+    is_lqcloud = a.backend in LQCLOUD_BACKENDS
+    if a.max_retries is None:
+        a.max_retries = 0 if is_lqcloud else 3
+    if a.recovery_rounds is None:
+        a.recovery_rounds = 0 if is_lqcloud else 5
     if min(a.positions, a.cal_shots, a.trials, a.query_timeout, a.batch_size,
            *a.test_shots) <= 0:
         p.error("positions, shots, trials, query timeout, and batch size must be positive")
@@ -256,24 +280,38 @@ def parse_args(argv=None):
         p.error("invalid seed or retry settings")
     if a.profile == "screen" and (a.tau is not None or a.b is not None):
         p.error("--tau and --b are pair-only options")
+    is_hardware = a.backend in HARDWARE_BACKENDS
+    if a.backend != "tianyan176" and a.tianyan_layout is not None:
+        p.error("--tianyan-layout requires TianYan")
+    if not is_lqcloud and (a.lqcloud_layout is not None or a.lqcloud_key is not None
+                           or a.lqcloud_timeout is not None or a.lqcloud_batch):
+        p.error("LQCloud options require an LQCloud backend")
+    if a.lqcloud_timeout is not None and a.lqcloud_timeout <= 0:
+        p.error("--lqcloud-timeout must be positive")
     try:
         a.conditions = make_conditions(a.profile,
                                        math.pi/4 if a.tau is None else a.tau,
                                        0.5 if a.b is None else a.b)
-        a.layout = parse_layout(a.tianyan_layout, a.positions * 3) if a.backend == "tianyan176" else None
+        if a.backend == "tianyan176":
+            a.layout = parse_layout(a.tianyan_layout, a.positions * 3)
+        elif is_lqcloud:
+            a.layout = parse_layout(a.lqcloud_layout, a.positions * 3,
+                                    "--lqcloud-layout", LQCLOUD_BACKENDS[a.backend])
+        else:
+            a.layout = None
     except ValueError as exc:
         p.error(str(exc))
     if a.backend != "aer" and a.preset != "none":
         p.error("--preset is Aer-only")
-    if a.backend == "tianyan176" and a.profile != "pair":
-        p.error("TianYan requires --profile pair to avoid accidental full scans")
-    if a.backend != "tianyan176" and (a.tianyan_layout or a.execute or a.resume):
-        p.error("layout, execute and resume are TianYan-only")
+    if is_hardware and a.profile != "pair":
+        p.error("hardware requires --profile pair to avoid accidental full scans")
+    if not is_hardware and (a.execute or a.resume):
+        p.error("execute and resume are hardware-only")
     if a.resume and a.output and a.resume.resolve() != a.output.resolve():
         p.error("--resume must reuse the same output directory")
     if a.execute and a.dry_run:
         p.error("choose --execute or --dry-run, not both")
-    a.dry_run = a.dry_run or (a.backend == "tianyan176" and not a.execute)
+    a.dry_run = a.dry_run or (is_hardware and not a.execute)
     if not a.dry_run and not (a.output or a.resume):
         p.error("supply --output (or --resume)")
     return a
@@ -292,6 +330,10 @@ def settings_for(a, layers, codewords):
         "test_shots": None if a.backend == "exact" else a.test_shots,
         "trials": None if a.backend == "exact" else a.trials,
         "seed": None if a.backend != "aer" else a.seed,
+        # Keep old TianYan and simulator checkpoint identities unchanged.
+        **({"lqcloud_batch": a.lqcloud_batch,
+            "lqcloud_counts_policy": "strict_sdk_counts_v1"}
+           if a.backend in LQCLOUD_BACKENDS else {}),
     }]
 
 
@@ -369,6 +411,16 @@ def run_benchmark(a):
     settings = settings_for(a, layers, codewords)
     print(json.dumps({"settings": settings, "nominal_budget": budget}, indent=2), flush=True)
     if a.dry_run:
+        # Build the actual biased LQCloud circuits offline; no SDK or provider.
+        if a.backend in LQCLOUD_BACKENDS:
+            from tqeb.backends.lqcloud import SUPPORTED_GATES
+            for c in a.conditions:
+                for base in [circ for circ, _, _, _ in base_cal] + base_tests:
+                    biased = insert_bias(base, c)
+                    unsupported = set(biased.count_ops()) - SUPPORTED_GATES - {"measure"}
+                    if unsupported:
+                        raise ValueError(f"unsupported LQCloud gates: {unsupported}")
+            print("LQCloud biased circuit gate check passed.")
         print("Dry run; no backend connection or submissions.")
         return None
 
@@ -378,6 +430,10 @@ def run_benchmark(a):
     checkpoint = None
     if not exact:
         checkpoint = Checkpoint(out / RAW_COUNTS_FILE, resume=a.resume, settings=settings)
+        if a.backend in LQCLOUD_BACKENDS and not a.resume:
+            # Record checkpoint identity even if authentication/first submission fails.
+            checkpoint.store(f"{a.conditions[0].name}:calibration:{a.cal_shots}",
+                             [None] * len(base_cal))
     sampler = None
     if a.backend == "aer":
         from tqeb.backends.aer_backend import make_backend, run_circuits as hardware_run
@@ -391,9 +447,17 @@ def run_benchmark(a):
             raise ValueError("fixed layout contains unavailable device qubits")
         backend_meta["qubit_mapping"] = a.layout
         sampler.on_progress = lambda d, f, t: print(f"  {d}/{t} returned, {f} failed", flush=True)
+    elif a.backend in LQCLOUD_BACKENDS:
+        from tqeb.backends.lqcloud import make_lqcloud_backend, run_circuits as hardware_run
+        sampler, backend_meta = make_lqcloud_backend(
+            a.backend, key=a.lqcloud_key, shots=a.cal_shots,
+            timeout=a.lqcloud_timeout or 1800, n_qubits=n_qubits,
+            batch=a.lqcloud_batch, layout=a.layout, strict_counts=True)
+        backend_meta["qubit_mapping"] = a.layout
+        sampler.on_progress = lambda d, f, t: print(f"  {d}/{t} returned, {f} failed", flush=True)
     else:
         backend_meta = {"backend": "exact", "simulator": True, "noise_preset": "none"}
-    if a.backend != "tianyan176":
+    if a.backend not in HARDWARE_BACKENDS:
         backend_meta["qubit_mapping"] = list(range(n_qubits))
     rng = random.Random(a.seed)
     call_seeds = {}
@@ -422,19 +486,19 @@ def run_benchmark(a):
 
         def run_batch(batch, shots, seed=None):
             # Save raw provider fields and original circuit index even in retry subsets.
-            if a.backend == "tianyan176":
+            if a.backend in RAW_PROVIDER_FILES:
                 def save_raw(record):
                     entry = dict(record)
                     entry.update(call_id=call_id,
                                  original_circuit_index=index_by_id[id(batch[record["circuit_index"]])],
                                  timestamp=datetime.now(timezone.utc).isoformat())
-                    with (out / "tianyan_raw.jsonl").open("a", encoding="utf-8") as f:
+                    with (out / RAW_PROVIDER_FILES[a.backend]).open("a", encoding="utf-8") as f:
                         f.write(json.dumps(entry, default=str) + "\n")
                 sampler.on_raw_result = save_raw
             try:
                 return hardware_run(sampler, batch, shots=shots, seed=seed)
             finally:
-                if a.backend == "tianyan176":
+                if a.backend in RAW_PROVIDER_FILES:
                     sampler.on_raw_result = None
 
         results = checkpointed_run(
@@ -505,9 +569,11 @@ def run_benchmark(a):
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "data_kind": "exact_probability_weights" if exact else "sampled_adapter_counts",
         "counts_source": None if exact else ("native_counts" if a.backend == "aer"
+                                             else "lqcloud_sdk_counts_unverified"
+                                             if a.backend in LQCLOUD_BACKENDS
                                              else "tianyan_adapter_unverified"),
         "raw_counts_file": None if exact else RAW_COUNTS_FILE,
-        "raw_provider_file": "tianyan_raw.jsonl" if a.backend == "tianyan176" else None,
+        "raw_provider_file": RAW_PROVIDER_FILES.get(a.backend),
         "scope": "digital coherent bias evolution, not a physical magnetic field",
         "decoder_definitions": {
             "EC": "analytic centroids of actual condition including known bias and layers",
@@ -516,8 +582,21 @@ def run_benchmark(a):
             "EC-Frozen": "diagnostic: ideal centroids of matched OFF (ignores bias)",
         },
         "exact_note": "No shots, HC uses exact reference weights and Wilson CIs omitted" if exact else None,
-        "gate_note": "Logical gate counts only; TianYan submitted QCIS retained in raw log",
+        "gate_note": ("Logical gate counts only; LQCloud physical compilation not available"
+                      if a.backend in LQCLOUD_BACKENDS
+                      else "Logical gate counts only; TianYan submitted QCIS retained in raw log"),
     }, "conditions": reports}
+    if a.backend in LQCLOUD_BACKENDS:
+        from importlib.metadata import version, PackageNotFoundError
+        try:
+            sdk_version = version("lqcloud")
+        except PackageNotFoundError:
+            sdk_version = None
+        result["meta"]["software"]["lqcloud"] = sdk_version
+        result["meta"]["readout_note"] = (
+            "SDK get_counts() validated before normalization and stored in raw log; "
+            "bit order must be checked on the chosen layout/device. "
+            "No claim of provider-native shot records or physical mapping verification.")
     save_outputs(out, result)
     print(f"Results saved: {out}", flush=True)
     return result

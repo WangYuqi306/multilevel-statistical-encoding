@@ -17,7 +17,9 @@ strings are reversed before decoding.  The flag is set per device in
 
 from __future__ import annotations
 
+import math
 import os
+from numbers import Integral
 
 from . import timestamp_seconds
 
@@ -111,12 +113,13 @@ class LQCloudSampler:
     """
 
     def __init__(self, backend, timeout=1800, reverse_counts=False,
-                 batch=False, layout=None):
+                 batch=False, layout=None, strict_counts=False):
         self.backend = backend
         self.timeout = timeout
         self.reverse_counts = reverse_counts
         self.layout = layout
         self.batch = batch
+        self.strict_counts = strict_counts
         # Per-task timing reported by the cloud, one entry per submitted task:
         # {"id", "queue_seconds", "execution_seconds"}; a value is None when
         # the server did not report it.
@@ -127,8 +130,31 @@ class LQCloudSampler:
         # Optional callback ``(index, counts)`` called as soon as a task has
         # been waited for; ``counts`` is ``None`` for a failed task.
         self.on_result = None
+        # Optional callback for SDK counts before cleaning, submitted task IDs
+        # and errors. A caller can persist these before checkpointing counts.
+        self.on_raw_result = None
 
-    def _clean(self, counts):
+    def _clean(self, counts, n_qubits=None, shots=None):
+        if self.strict_counts:
+            if not isinstance(counts, dict) or not counts:
+                raise ValueError("missing or empty SDK counts")
+            if n_qubits is None or shots is None:
+                raise ValueError("strict counts require circuit width and requested shots")
+            widths = {n_qubits} if self.layout is None else {n_qubits, max(self.layout) + 1}
+            for bs, c in counts.items():
+                if not isinstance(bs, str):
+                    raise ValueError("SDK bitstring is not a string")
+                bits = bs.replace(" ", "")
+                if len(bits) not in widths or set(bits) - {"0", "1"}:
+                    raise ValueError("wrong SDK bitstring width or nonbinary key")
+                if isinstance(c, bool) or not isinstance(c, Integral) or c < 0:
+                    raise ValueError("SDK counts must be nonnegative integers; no coercion")
+            # Reject mixed representations within a single result, rather
+            # than silently combining two potentially different conventions.
+            if len({len(bs.replace(" ", "")) for bs in counts}) != 1:
+                raise ValueError("mixed SDK bitstring widths")
+            if sum(int(c) for c in counts.values()) != shots:
+                raise ValueError("SDK count total differs from requested shots")
         # Device qubit -> position of its character in a bitstring that lists
         # only the measured qubits.  A bitstring of full width (the highest
         # mapped qubit plus one) lists every device qubit instead.
@@ -148,7 +174,30 @@ class LQCloudSampler:
             if self.reverse_counts:
                 raw = raw[::-1]
             cleaned[raw] = cleaned.get(raw, 0) + int(c)
+        if self.strict_counts and (any(len(k) != n_qubits for k in cleaned)
+                                   or sum(cleaned.values()) != shots):
+            raise ValueError("invalid logical count width or total after mapping")
         return cleaned
+
+    def _emit_raw(self, event, index, shots, job=None, **fields):
+        if self.on_raw_result is not None:
+            self.on_raw_result({
+                "event": event, "circuit_index": index,
+                "task_id": getattr(job, "job_id", None),
+                "requested_shots": shots, "layout": self.layout,
+                "reverse_counts": self.reverse_counts, **fields,
+            })
+
+    @staticmethod
+    def _raw_counts(counts):
+        # A JSON-safe copy of the SDK mapping. Preserve Python/NumPy
+        # integer values as integers; don't truncate malformed float counts.
+        # Malformed non-string-key payloads are retained as a repr for audit.
+        if not isinstance(counts, dict) or any(not isinstance(k, str) for k in counts):
+            return repr(counts)
+        return {k: int(v) if isinstance(v, Integral) and not isinstance(v, bool)
+                else repr(v) if isinstance(v, float) and not math.isfinite(v)
+                else v for k, v in counts.items()}
 
     def _submit(self, circuits, shots):
         from lqcloud import QuantumCircuit
@@ -182,46 +231,101 @@ class LQCloudSampler:
                 info.get("created_at"), info.get("started_at")
             ),
             "execution_seconds": (
-                float(execution) if isinstance(execution, (int, float)) and execution > 0
+                float(execution) if isinstance(execution, (int, float)) and math.isfinite(execution) and execution > 0
                 else None
             ),
         })
-        counts_list = [counts] if isinstance(counts, dict) else list(counts)
+        try:
+            counts_list = [counts] if isinstance(counts, dict) else list(counts)
+        except TypeError as e:
+            error = RuntimeError("LQCloud returned invalid SDK counts container")
+            error.sdk_payload = repr(counts)
+            raise error from e
         if len(counts_list) != n_circuits:
-            raise RuntimeError(
+            error = RuntimeError(
                 f"LQCloud returned {len(counts_list)} results for "
                 f"{n_circuits} circuits"
             )
+            error.sdk_payload = [self._raw_counts(c) for c in counts_list]
+            raise error
         return counts_list
 
     def run(self, circuits, shots=None):
+        circuits = list(circuits)
+        if not circuits:
+            return []
+        if self.strict_counts and (isinstance(shots, bool) or
+                                   not isinstance(shots, Integral) or shots <= 0):
+            raise ValueError("strict LQCloud run requires positive integer shots")
         if self.batch:
-            groups = [list(circuits)]
+            groups = [circuits]
         else:
             groups = [[c] for c in circuits]
-        # Every task is submitted before the first wait, so they queue in
-        # parallel instead of one after another.
-        jobs = [self._submit(group, shots) for group in groups]
+        # Submit before waiting, but retain every successfully submitted job
+        # even if a later submission fails. Never lose its result on retry.
+        jobs = []
         results: list = [None] * len(circuits)
         failures: list[str] = []
         first = 0
-        for job, group in zip(jobs, groups):
+        for group in groups:
             try:
-                counts_list = self._collect(job, len(group))
-            except RuntimeError as e:
-                # Keep waiting for the other tasks: their results must not be
-                # lost because one task failed.
+                job = self._submit(group, shots)
+            except (RuntimeError, ValueError) as e:
                 failures.append(str(e))
-                cleaned = [None] * len(group)
-            else:
-                cleaned = [self._clean(c) for c in counts_list]
-                results[first:first + len(cleaned)] = cleaned
-            if self.on_result is not None:
-                for offset, counts in enumerate(cleaned):
-                    self.on_result(first + offset, counts)
+                job = None
+            jobs.append(job)
+            for offset in range(len(group)):
+                self._emit_raw("submitted" if job is not None else "submission_failed",
+                               first + offset, shots, job, task_circuit_index=offset)
+            first += len(group)
+
+        first = 0
+        failed_circuits = 0
+        for job, group in zip(jobs, groups):
+            cleaned = [None] * len(group)
+            reported = False
+            if job is not None:
+                try:
+                    counts_list = self._collect(job, len(group))
+                except RuntimeError as e:
+                    failures.append(str(e))
+                    for offset in range(len(group)):
+                        self._emit_raw("collection_failed", first + offset, shots, job,
+                                       task_circuit_index=offset,
+                                       **({"sdk_payload": e.sdk_payload}
+                                          if hasattr(e, "sdk_payload") else {}))
+                else:
+                    invalid = []
+                    for offset, counts in enumerate(counts_list):
+                        try:
+                            cleaned[offset] = self._clean(
+                                counts, n_qubits=group[offset].num_qubits, shots=shots)
+                        except (ValueError, TypeError, IndexError, AttributeError) as e:
+                            invalid.append(str(e))
+                            self._emit_raw("invalid_counts", first + offset, shots, job,
+                                           task_circuit_index=offset,
+                                           sdk_counts=self._raw_counts(counts),
+                                           timing=self.task_times[-1], validation_error=str(e))
+                        else:
+                            self._emit_raw("result", first + offset, shots, job,
+                                           task_circuit_index=offset,
+                                           sdk_counts=self._raw_counts(counts),
+                                           timing=self.task_times[-1],
+                                           logical_counts=cleaned[offset])
+                        # Save each valid circuit immediately, even in SDK batch mode.
+                        if self.on_result is not None:
+                            self.on_result(first + offset, cleaned[offset])
+                    reported = True
+                    if invalid:
+                        failures.append("; ".join(invalid))
+            if not reported and self.on_result is not None:
+                for offset in range(len(group)):
+                    self.on_result(first + offset, None)
+            results[first:first + len(cleaned)] = cleaned
+            failed_circuits += cleaned.count(None)
             first += len(group)
             if self.on_progress is not None:
-                self.on_progress(first, len(failures), len(jobs))
+                self.on_progress(first, failed_circuits, len(circuits))
         if failures:
             raise LQCloudJobError(
                 f"{len(failures)} of {len(jobs)} LQCloud task(s) failed: "
@@ -239,7 +343,7 @@ def run_circuits(sampler, circuits, shots, seed=None):
 
 
 def make_lqcloud_backend(device, key=None, shots=2000, timeout=1800,
-                         n_qubits=None, batch=False, layout=None):
+                         n_qubits=None, batch=False, layout=None, strict_counts=False):
     """Connect to an LQCloud device and return ``(sampler, metadata)``.
 
     Args:
@@ -255,6 +359,8 @@ def make_lqcloud_backend(device, key=None, shots=2000, timeout=1800,
         layout: device qubit for every circuit qubit (``layout[i]`` carries
             circuit qubit ``i``); by default circuit qubit ``i`` runs on device
             qubit ``i``.  Distinct qubits only.
+        strict_counts: validate SDK counts before bit-order normalization
+            (opt-in for Day 2C; historical benchmark behavior is unchanged).
 
     Returns:
         (sampler, metadata) with metadata keys matching the other adapters.
@@ -271,6 +377,11 @@ def make_lqcloud_backend(device, key=None, shots=2000, timeout=1800,
 
     if layout is not None and len(set(layout)) != len(layout):
         raise ValueError("layout must map circuit qubits to distinct device qubits")
+    if strict_counts:
+        if not layout or (n_qubits is not None and len(layout) != n_qubits):
+            raise ValueError("strict LQCloud backend requires a complete fixed layout")
+        if any(isinstance(q, bool) or not isinstance(q, Integral) or q < 0 for q in layout):
+            raise ValueError("layout IDs must be nonnegative integers")
 
     from lqcloud import LQCloudProvider
 
@@ -284,6 +395,7 @@ def make_lqcloud_backend(device, key=None, shots=2000, timeout=1800,
         reverse_counts=info["reverse_counts"],
         batch=batch,
         layout=layout,
+        strict_counts=strict_counts,
     )
     meta = {
         "backend": device,

@@ -366,3 +366,75 @@ def test_make_backend_passes_no_key_when_none_available(monkeypatch):
 def test_every_device_has_distinct_backend_name():
     names = [info["name"] for info in lqcloud.LQCLOUD_DEVICES.values()]
     assert len(names) == len(set(names))
+
+
+def test_strict_counts_fail_before_coercion_and_width_projection():
+    sampler = LQCloudSampler(None, reverse_counts=True, layout=[7, 3], strict_counts=True)
+    assert sampler._clean({"10": 5}, 2, 5) == {"10": 5}
+    assert sampler._clean({"00010000": 5}, 2, 5) == {"10": 5}
+    for counts in ({}, {"10": 5.0}, {"10": True}, {"10": "5"}, {"10": 4},
+                   {"10": 6, "00": -1}, {"100": 5}, {"1X": 5},
+                   {"10": 1, "00010000": 4}):
+        with pytest.raises(ValueError):
+            sampler._clean(counts, 2, 5)
+
+
+def test_strict_invalid_counts_keep_other_results_and_raw_events():
+    backend = FakeBackend([{"001": 10}, {"001": 10.0}, {"100": 10}])
+    sampler = LQCloudSampler(backend, reverse_counts=True, layout=[0, 1, 2],
+                             strict_counts=True)
+    raw, partial = [], []
+    sampler.on_raw_result = raw.append
+    sampler.on_result = lambda index, counts: partial.append((index, counts))
+    with mock.patch.dict(sys.modules, {"lqcloud": _fake_module()}):
+        with pytest.raises(LQCloudJobError) as info:
+            sampler.run([_example_circuit() for _ in range(3)], shots=10)
+    assert info.value.results == [{"100": 10}, None, {"001": 10}]
+    assert partial == [(0, {"100": 10}), (1, None), (2, {"001": 10})]
+    assert [r["event"] for r in raw] == ["submitted"]*3 + ["result", "invalid_counts", "result"]
+    assert raw[4]["sdk_counts"] == {"001": 10.0}
+    assert isinstance(raw[4]["sdk_counts"]["001"], float)
+    assert raw[3]["logical_counts"] == {"100": 10}
+    assert raw[3]["task_id"] == "task-1"
+
+
+def test_submission_failure_preserves_previously_submitted_jobs():
+    backend = FakeBackend([{"001": 10}, {"100": 10}])
+    original_run = backend.run
+    attempts = 0
+
+    def fail_second(program, shots=None):
+        nonlocal attempts
+        attempts += 1
+        if attempts == 2:
+            raise RuntimeError("submission failed")
+        return original_run(program, shots)
+
+    backend.run = fail_second
+    sampler = LQCloudSampler(backend, reverse_counts=True, layout=[0, 1, 2],
+                             strict_counts=True)
+    raw = []
+    sampler.on_raw_result = raw.append
+    with mock.patch.dict(sys.modules, {"lqcloud": _fake_module()}):
+        with pytest.raises(LQCloudJobError) as info:
+            sampler.run([_example_circuit() for _ in range(3)], shots=10)
+    assert info.value.results == [{"100": 10}, None, {"001": 10}]
+    assert raw[1]["event"] == "submission_failed"
+    assert raw[1]["task_id"] is None
+
+
+def test_strict_batch_preserves_valid_circuits():
+    backend = FakeBackend([[{"000": 10}, {"000": 9}, {"111": 10}]])
+    sampler = LQCloudSampler(backend, layout=[0, 1, 2], batch=True,
+                             strict_counts=True)
+    with mock.patch.dict(sys.modules, {"lqcloud": _fake_module()}):
+        with pytest.raises(LQCloudJobError) as info:
+            sampler.run([_example_circuit() for _ in range(3)], shots=10)
+    assert info.value.results == [{"000": 10}, None, {"111": 10}]
+
+
+def test_factory_strict_requires_complete_fixed_layout():
+    for layout in (None, [], [0, 1], [0, 1, -1]):
+        with pytest.raises(ValueError):
+            make_lqcloud_backend("lqcloud_mq02", n_qubits=3, layout=layout,
+                                strict_counts=True)
