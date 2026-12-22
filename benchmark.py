@@ -30,7 +30,11 @@ and codeword set (all K^3 statistical codewords - 27 at K = 3 - or the 20
 amino-acid codewords of the amino-acid mapping, K = 3 only), it:
 
   1. runs the 3K-per-position state-selective calibration circuits and
-     derives hardware-calibrated (HC) centroids;
+     derives hardware-calibrated (HC) centroids (default calibration mode
+     ``isolate``); with ``--calibration-mode codeword`` no calibration
+     circuit is run and the HC centroids are derived from the test counts
+     instead, cross-fitted: each codeword is judged with centroids pooled
+     from the other codewords only;
   2. computes the analytic expected-centroid (EC) references and the fixed
      midpoint boundaries (0.25/0.75 at K = 3);
   3. runs test circuits for every codeword (replicated across all residue
@@ -105,6 +109,8 @@ from tqeb.decoding import (
     calibrate_hc,
     centroid_gap,
     centroid_order,
+    derive_codeword_centroids,
+    evaluate_codeword_recovery,
     evaluate_recovery,
     expected_centroids,
 )
@@ -142,6 +148,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument('--codewords', default=None, metavar='CW[,CW...]', help='explicit list of codewords to test instead of --labels, e.g. 0M1 or 000,0M1,111 (for quick test runs; calibration still covers every position, qubit and level)')
     p.add_argument('--layers', type=Path, default=None, help='optional JSON file with extra rotation layers for each qubit')
     p.add_argument('--cal-shots', type=int, default=2000, help='shots per calibration circuit (default 2000)')
+    p.add_argument('--calibration-mode', default='isolate', choices=['isolate', 'codeword'], help="how the HC centroids are obtained: 'isolate' runs the state-selective calibration circuits and reports their result (default); 'codeword' runs no calibration circuit and derives the centroids from the test counts of the codewords themselves, cross-fitted (each codeword is judged with centroids pooled from the other codewords); needs every level of every qubit in the tested codewords, as in the full K^3 set; --cal-shots is then unused")
     p.add_argument('--test-shots', type=int, nargs='+', default=[100, 500, 1000, 2000], help='list of shot counts to test (default 100 500 1000 2000)')
     p.add_argument('--trials', type=int, default=1, help='how many times each codeword is run at each shot count (default 1)')
     p.add_argument('--seed', type=int, default=0, help='seed for the random number generator of the simulator (default 0)')
@@ -250,7 +257,8 @@ class Checkpoint:
         if calls.pop("_settings", None) != self.settings:
             raise SystemExit(
                 f"--resume: {path} was recorded with other settings (backend, "
-                f"positions, levels, codewords, layers, trials or layout)"
+                f"positions, levels, codewords, layers, trials, calibration "
+                f"mode or layout)"
             )
         return calls
 
@@ -486,6 +494,11 @@ def run_benchmark(args: argparse.Namespace) -> dict:
                 getattr(args, "lqcloud_layout", None)]
     if fixed_mapping is not None:
         settings.append({"tianyan_layout": list(fixed_mapping.values())})
+    codeword_mode = getattr(args, "calibration_mode", "isolate") == "codeword"
+    if codeword_mode:
+        # Not appended in the default mode, so files of earlier runs still
+        # match.
+        settings.append({"calibration_mode": "codeword"})
     if args.backend != "aer":
         if args.resume:
             resumed_from = str(Path(args.resume))
@@ -509,35 +522,55 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         )
 
     # ---- calibration (HC centroids) ----
-    cal_circuits = build_all_calibration_circuits(layers, n_pos=n_pos, K=K)
-    seeds["calibration"] = draw_seed()
+    # In codeword mode there is no calibration circuit: the HC centroids are
+    # derived from the test counts in the test sweep below.
+    clock = time.perf_counter()
+    cal_circuits = []
+    if not codeword_mode:
+        cal_circuits = build_all_calibration_circuits(layers, n_pos=n_pos, K=K)
+        seeds["calibration"] = draw_seed()
     print(f"backend          : {backend_meta['backend']} "
           f"({backend_meta['noise_description']})", flush=True)
-    print(f"calibration      : {len(cal_circuits)} circuits x "
-          f"{args.cal_shots} shots", flush=True)
-    clock = time.perf_counter()
+    print("calibration      : "
+          + (f"{len(cal_circuits)} circuits x {args.cal_shots} shots"
+             if cal_circuits else
+             "none (codeword mode: HC centroids come from the test counts)"),
+          flush=True)
     cal_counts = run_checked([c for c, _, _, _ in cal_circuits],
                              shots=args.cal_shots,
                              call_id=f"calibration:{args.cal_shots}",
-                             seed=seeds["calibration"])
+                             seed=seeds["calibration"]) if cal_circuits else []
     calibration_seconds = time.perf_counter() - clock
-    cal_results = [
-        (tp, tq, st, cnt)
-        for (c, tp, tq, st), cnt in zip(cal_circuits, cal_counts)
-    ]
-    hc_centroids = calibrate_hc(cal_results, n_pos=n_pos,
-                                calibration_shots=args.cal_shots, K=K)
-    for p in range(n_pos):
-        for q in range(QUBITS_PER_POS):
-            values = ", ".join(f"{label}={value:.4f}"
-                               for label, value in hc_centroids[p][q].items())
-            print(f"  HC centroids position {p} qubit {q}: {values}", flush=True)
-    print(f"  calibration done in {calibration_seconds:.1f} s", flush=True)
+    hc_centroids = None
+    if cal_circuits:
+        cal_results = [
+            (tp, tq, st, cnt)
+            for (c, tp, tq, st), cnt in zip(cal_circuits, cal_counts)
+        ]
+        hc_centroids = calibrate_hc(cal_results, n_pos=n_pos,
+                                    calibration_shots=args.cal_shots, K=K)
+        for p in range(n_pos):
+            for q in range(QUBITS_PER_POS):
+                values = ", ".join(f"{label}={value:.4f}"
+                                   for label, value in hc_centroids[p][q].items())
+                print(f"  HC centroids position {p} qubit {q}: {values}", flush=True)
+        print(f"  calibration done in {calibration_seconds:.1f} s", flush=True)
 
     # ---- EC centroids (analytic) ----
     ec_centroids = expected_centroids(layers, n_pos=n_pos, K=K)
 
     # ---- centroid geometry ----
+    def hc_geometry(centroids: list, source: str) -> list[dict]:
+        return [
+            {
+                "centroids": dict(centroids[p][q]),
+                "gap": centroid_gap(centroids[p][q]),
+                "order": centroid_order(centroids[p][q]),
+                "centroid_source": source,
+            }
+            for p in range(n_pos) for q in range(QUBITS_PER_POS)
+        ]
+
     geometry = {
         "ec": [
             {
@@ -547,20 +580,16 @@ def run_benchmark(args: argparse.Namespace) -> dict:
             }
             for p in range(n_pos) for q in range(QUBITS_PER_POS)
         ],
-        "hc": [
-            {
-                "centroids": dict(hc_centroids[p][q]),
-                "gap": centroid_gap(hc_centroids[p][q]),
-                "order": centroid_order(hc_centroids[p][q]),
-            }
-            for p in range(n_pos) for q in range(QUBITS_PER_POS)
-        ],
+        # In codeword mode filled in after the test sweep.
+        "hc": hc_geometry(hc_centroids, "isolate") if hc_centroids is not None else [],
     }
 
     # ---- test sweep ----
     sweep: list[dict] = []
     test_seconds: list[float] = []
     circuits = [build_codeword_circuit(cw, layers, n_pos, K=K) for cw in codewords]
+    # In codeword mode: centroids pooled from all codewords, per shot budget.
+    hc_self_by_shots: dict[int, list] = {}
     for shots in args.test_shots:
         test_results = []
         shot_seeds = []
@@ -575,14 +604,33 @@ def run_benchmark(args: argparse.Namespace) -> dict:
             test_results += [(i, trial, c) for i, c in enumerate(counts_list)]
         test_seconds.append(time.perf_counter() - clock)
         seeds["test"].append(shot_seeds)
-        report = evaluate_recovery(test_results, codewords, n_pos,
-                                   hc_centroids, ec_centroids, K=K)
+        if codeword_mode:
+            report = evaluate_codeword_recovery(test_results, codewords, n_pos,
+                                                ec_centroids, K=K)
+            # Diagnostic only: centroids pooled from every codeword,
+            # including the one being judged (optimistic).
+            hc_self = derive_codeword_centroids(test_results, codewords, n_pos,
+                                                 K=K)
+            hc_self_by_shots[shots] = hc_self
+            report["hc_self"] = {
+                "centroids": hc_self,
+                **evaluate_recovery(test_results, codewords, n_pos, hc_self,
+                                   ec_centroids, K=K)["decoders"]["HC"],
+            }
+        else:
+            report = evaluate_recovery(test_results, codewords, n_pos,
+                                       hc_centroids, ec_centroids, K=K)
         report["test_shots"] = shots
         sweep.append(report)
         for name, metrics in report["decoders"].items():
             print(f"  {shots} shots, {name}: "
                   f"all_position_recovery={metrics['all_position_recovery']:.4f}",
                   flush=True)
+    if hc_self_by_shots:
+        # The reported HC uses cross-fitted centroids; the geometry shows
+        # the centroids pooled from all codewords at the largest shot budget.
+        geometry["hc"] = hc_geometry(hc_self_by_shots[max(args.test_shots)],
+                                     "codeword")
 
     # ---- assemble ----
     finished = datetime.now(started.tzinfo)
@@ -634,6 +682,7 @@ def run_benchmark(args: argparse.Namespace) -> dict:
         "n_codewords": len(codewords),
         "codewords": codewords,
         "layers_file": str(args.layers) if args.layers else None,
+        "calibration_mode": "codeword" if codeword_mode else "isolate",
         "calibration_shots": args.cal_shots,
         "calibration_circuits": len(cal_circuits),
         "trials_per_codeword": args.trials,
@@ -645,7 +694,8 @@ def run_benchmark(args: argparse.Namespace) -> dict:
             ],
         },
         "circuits": {
-            "calibration": circuit_stats([c for c, _, _, _ in cal_circuits]),
+            "calibration": (circuit_stats([c for c, _, _, _ in cal_circuits])
+                            if cal_circuits else None),
             "test": circuit_stats(circuits),
         },
         "timing": timing,
@@ -691,6 +741,7 @@ def write_outputs(result: dict, out_dir: Path) -> tuple[Path, Path]:
             "active_qubits", "n_codewords", "test_shots", "calibration_shots",
             "trials", "decoder", "all_position_recovery", "codeword_recovery",
             "per_qubit_accuracy", "wilson_95_lo", "wilson_95_hi",
+            "calibration_mode",
         ])
         for rep in result["sweep"]:
             for name in ("HC", "EC", "fixed"):
@@ -706,6 +757,7 @@ def write_outputs(result: dict, out_dir: Path) -> tuple[Path, Path]:
                     f"{d['codeword_recovery']:.6f}",
                     f"{d['per_qubit_accuracy']:.6f}",
                     f"{lo:.6f}", f"{hi:.6f}",
+                    meta["calibration_mode"],
                 ])
     return json_path, csv_path
 
@@ -721,8 +773,12 @@ def print_summary(result: dict) -> None:
     print(f"register         : {meta['n_positions']} position(s), "
           f"{meta['active_qubits']} active qubits")
     print(f"codewords        : {meta['n_codewords']} ({meta['labels']})")
-    print(f"calibration      : {meta['calibration_circuits']} circuits x "
-          f"{meta['calibration_shots']} shots")
+    if meta["calibration_mode"] == "codeword":
+        print("calibration      : none (HC centroids derived from the test "
+              "counts, cross-fitted)")
+    else:
+        print(f"calibration      : {meta['calibration_circuits']} circuits x "
+              f"{meta['calibration_shots']} shots")
     if meta["layers_file"]:
         print(f"layers           : {meta['layers_file']}")
     timing = meta["timing"]

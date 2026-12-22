@@ -106,14 +106,15 @@ def fixed_thresholds(K: int) -> list[float]:
     return [(i + 0.5) / (K - 1) for i in range(K - 1)]
 
 
-def all_codewords(K: int) -> tuple[str, ...]:
+def all_codewords(K: int, *, qubits_per_pos: int = 3) -> tuple[str, ...]:
     """All K^QUBITS_PER_POS codewords, in lexicographic label order.
 
     K = 3 returns the 27 ternary codewords in ALL_CODEWORDS order.
     """
     labels = state_labels(K)
+    _validate_width(qubits_per_pos)
     return tuple(
-        "".join(cw) for cw in itertools.product(labels, repeat=QUBITS_PER_POS)
+        "".join(cw) for cw in itertools.product(labels, repeat=qubits_per_pos)
     )
 
 
@@ -128,6 +129,12 @@ def _level_angles(K: int) -> dict[str, float]:
 
 K = 3                           # reference: probability levels per qubit
 QUBITS_PER_POS = 3              # encoding qubits (symbols) per residue position
+
+
+def _validate_width(qubits_per_pos: int) -> None:
+    if type(qubits_per_pos) is not int or qubits_per_pos < 1:
+        raise ValueError("qubits_per_pos must be a positive integer")
+
 STATE_LABELS = tuple(state_labels(K))   # 'M' = middle level, P(1) = 0.5
 
 # Preparation angle for each level: Ry(theta) gives P(1) = sin^2(theta/2).
@@ -179,7 +186,7 @@ def codeword_is_reserved(codeword: str) -> bool:
 # ============================================================
 
 
-def load_layers(path: str | Path | None = None) -> list[list[dict]]:
+def load_layers(path: str | Path | None = None, *, qubits_per_pos: int = QUBITS_PER_POS) -> list[list[dict]]:
     """Load per-qubit local rotation layers.
 
     Depth-0 (the default in this reference implementation) applies no layers:
@@ -194,13 +201,14 @@ def load_layers(path: str | Path | None = None) -> list[list[dict]]:
     Returns:
         layers_per_qubit: list of QUBITS_PER_POS lists of layer dicts.
     """
+    _validate_width(qubits_per_pos)
     if path is None:
-        return [[] for _ in range(QUBITS_PER_POS)]
+        return [[] for _ in range(qubits_per_pos)]
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     layers = data["layers_per_qubit"] if isinstance(data, dict) else data
-    if not isinstance(layers, list) or len(layers) != QUBITS_PER_POS:
+    if not isinstance(layers, list) or len(layers) != qubits_per_pos:
         raise ValueError(
-            f"layers file must provide a list of exactly {QUBITS_PER_POS} "
+            f"layers file must provide a list of exactly {qubits_per_pos} "
             f"per-qubit lists, got: {type(layers).__name__}"
         )
     for q, entries in enumerate(layers):
@@ -228,6 +236,8 @@ def build_codeword_circuit(
     layers_per_qubit: list[list[dict]],
     n_pos: int = 1,
     K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
 ) -> QuantumCircuit:
     """Build a QUBITS_PER_POS*n_pos-qubit codeword test circuit.
 
@@ -247,20 +257,23 @@ def build_codeword_circuit(
     Returns:
         QuantumCircuit with QUBITS_PER_POS*n_pos qubits and classical bits.
     """
+    _validate_width(qubits_per_pos)
+    if n_pos < 1:
+        raise ValueError("n_pos must be positive")
     labels = state_labels(K)
     angles = _level_angles(K)
-    if len(codeword) != QUBITS_PER_POS:
-        raise ValueError(f"codeword must have {QUBITS_PER_POS} symbols, got {codeword!r}")
+    if len(codeword) != qubits_per_pos:
+        raise ValueError(f"codeword must have {qubits_per_pos} symbols, got {codeword!r}")
     if any(sym not in labels for sym in codeword):
         raise ValueError(f"codeword symbols must be in {tuple(labels)}, got {codeword!r}")
-    if len(layers_per_qubit) != QUBITS_PER_POS:
+    if len(layers_per_qubit) != qubits_per_pos:
         raise ValueError("layers_per_qubit must have one entry per local qubit")
 
-    n_qubits = n_pos * QUBITS_PER_POS
+    n_qubits = n_pos * qubits_per_pos
     qc = QuantumCircuit(n_qubits, n_qubits)
     for pos in range(n_pos):
-        for q_local in range(QUBITS_PER_POS):
-            q_global = pos * QUBITS_PER_POS + q_local
+        for q_local in range(qubits_per_pos):
+            q_global = pos * qubits_per_pos + q_local
             qc.ry(angles[codeword[q_local]], q_global)
             _apply_layers(qc, q_global, layers_per_qubit[q_local])
             qc.measure(q_global, q_global)
@@ -274,6 +287,8 @@ def build_calibration_circuit(
     layers_per_qubit: list[list[dict]],
     n_pos: int = 1,
     K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
 ) -> QuantumCircuit:
     """Build one state-selective calibration circuit.
 
@@ -290,6 +305,9 @@ def build_calibration_circuit(
         n_pos: number of residue positions.
         K: number of probability levels per qubit (2..MAX_LEVELS; default 3).
     """
+    _validate_width(qubits_per_pos)
+    if n_pos < 1:
+        raise ValueError("n_pos must be positive")
     labels = state_labels(K)
     angles = _level_angles(K)
     if state_label not in labels:
@@ -298,14 +316,14 @@ def build_calibration_circuit(
         )
     if not (0 <= target_pos < n_pos):
         raise ValueError(f"target_pos={target_pos} out of range for n_pos={n_pos}")
-    if not (0 <= target_q_local < QUBITS_PER_POS):
+    if not (0 <= target_q_local < qubits_per_pos):
         raise ValueError(f"target_q_local={target_q_local} out of range")
 
-    n_qubits = n_pos * QUBITS_PER_POS
+    n_qubits = n_pos * qubits_per_pos
     qc = QuantumCircuit(n_qubits, n_qubits)
     for pos in range(n_pos):
-        for q_local in range(QUBITS_PER_POS):
-            q_global = pos * QUBITS_PER_POS + q_local
+        for q_local in range(qubits_per_pos):
+            q_global = pos * qubits_per_pos + q_local
             if pos == target_pos and q_local == target_q_local:
                 theta = angles[state_label]
             else:
@@ -320,6 +338,8 @@ def build_all_calibration_circuits(
     layers_per_qubit: list[list[dict]],
     n_pos: int = 1,
     K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
 ) -> list[tuple[QuantumCircuit, int, int, str]]:
     """Build the full set of QUBITS_PER_POS*K*n_pos state-selective circuits.
 
@@ -330,12 +350,16 @@ def build_all_calibration_circuits(
         ordered by position, then local qubit, then state (in ascending-P(1)
         label order).
     """
+    _validate_width(qubits_per_pos)
+    if n_pos < 1:
+        raise ValueError("n_pos must be positive")
     circuits = []
     for pos in range(n_pos):
-        for q_local in range(QUBITS_PER_POS):
+        for q_local in range(qubits_per_pos):
             for state in state_labels(K):
                 circ = build_calibration_circuit(
-                    pos, q_local, state, layers_per_qubit, n_pos, K
+                    pos, q_local, state, layers_per_qubit, n_pos, K,
+                    qubits_per_pos=qubits_per_pos
                 )
                 circuits.append((circ, pos, q_local, state))
     return circuits

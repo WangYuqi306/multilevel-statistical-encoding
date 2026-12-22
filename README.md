@@ -15,7 +15,8 @@ It provides, as a runnable benchmark:
   test-suite gate);
 - the **27-codeword ternary codebook** (20 amino acids + 7 reserved);
 - **state-selective calibration circuits** (9 per residue position) and
-  hardware-calibrated (HC) centroids;
+  hardware-calibrated (HC) centroids, or the same centroids derived from the
+  test counts of the codewords themselves (no calibration circuit);
 - the three decoders: **HC** (hardware-calibrated), **EC**
   (expected-centroid), and **fixed** (0.25/0.75 boundaries);
 - a local **Qiskit Aer** backend (ideal and noisy), with named noise presets;
@@ -87,6 +88,9 @@ python benchmark.py --backend aer --positions 1 --test-shots 100 500 1000 2000
 # Independent trials per codeword and shot budget:
 python benchmark.py --backend aer --positions 1 --test-shots 1000 --trials 5
 
+# No calibration circuits: HC centroids from the codeword test counts:
+python benchmark.py --backend aer --positions 1 --calibration-mode codeword
+
 # Cloud hardware (requires .[hardware] and per-provider credentials):
 python benchmark.py --backend tianyan176 --positions 1 --codewords 0M1 --test-shots 100
 python benchmark.py --backend ibm_marrakesh --positions 1
@@ -112,6 +116,28 @@ The JSON `meta` block records, per run:
   execution time summed over the submitted tasks. Backends that do not
   report it (Aer, TianYan) record the wall times only.
 
+**Calibration mode.** `--calibration-mode` selects where the HC centroids
+come from (it is recorded as `meta.calibration_mode` and in the
+`calibration_mode` column of the CSV):
+
+- `isolate` (default): the state-selective calibration circuits are run and
+  the HC decoder uses their centroids; this is what the benchmark reports.
+- `codeword`: no calibration circuit is run (`--cal-shots` is unused) and the
+  HC centroids are derived from the test counts of the codewords themselves.
+  Every test circuit prepares one codeword on each position, so all trials
+  whose codeword carries a given level on a given qubit are samples of that
+  level; their counts are pooled. The reported HC is cross-fitted: the
+  codewords are dealt into K folds (by the sum of their level indices modulo
+  K) and each codeword is judged with centroids pooled from the other folds
+  only, so its own counts never shape the centroids it is judged with. With
+  all K^3 codewords each (qubit, level) then rests on K^2 - K codewords. The
+  20-amino-acid set also supports the cross-fit; a `--codewords` subset that
+  leaves a level out of a qubit is rejected. The sweep entries of the JSON
+  additionally hold `hc_self`, a diagnostic with centroids pooled from every
+  codeword including the judged one (optimistic), and `centroid_geometry.hc`
+  shows those all-codeword centroids at the largest shot budget
+  (`centroid_source: codeword`). EC and `fixed` are unaffected by the mode.
+
 **Raw counts and qubit mapping.** On hardware backends the measured counts
 of every circuit are written to `raw_counts.json` in the run directory as
 each result arrives. The file is the raw record of the run: per-codeword
@@ -129,7 +155,8 @@ resubmitted in `--recovery-rounds` further rounds (default 5, each after a
 after the last recovery round. Rerun the same command with
 `--resume <run directory>` to reuse the results saved in that directory's
 `raw_counts.json` and submit only the missing circuits; the settings must
-be the same. Without `--resume` every circuit is run again. Results of a
+be the same. A codeword-mode run and an isolate run cannot resume each
+other's file. Without `--resume` every circuit is run again. Results of a
 resumed run come from two sessions, so the device may have drifted between
 them.
 

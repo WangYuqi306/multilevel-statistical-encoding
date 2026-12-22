@@ -15,6 +15,7 @@ import benchmark as bm
 def _args(**overrides):
     base = dict(backend="aer", preset="none", positions=1, levels=3,
                 labels="27", codewords=None, layers=None, cal_shots=500,
+                calibration_mode="isolate",
                 test_shots=[100], trials=1, seed=0, random_seeds=False,
                 output=None, max_retries=0, retry_delay=0.0, resume=False)
     base.update(overrides)
@@ -87,8 +88,66 @@ def test_write_outputs_uses_one_directory_per_run(tmp_path):
         rows = list(csv.DictReader(f))
     assert len(rows) == 3  # HC, EC, fixed at one shot budget
     assert rows[0]["decoder"] == "HC"
+    assert rows[0]["calibration_mode"] == "isolate"
     assert float(rows[0]["all_position_recovery"]) == 1.0
     assert rows[0]["levels"] == "3"
+
+
+def test_run_benchmark_codeword_mode_runs_no_calibration_circuit():
+    args = _args(calibration_mode="codeword", preset="asymmetric",
+                 test_shots=[100, 500])
+    result = bm.run_benchmark(args)
+    meta = result["meta"]
+    assert meta["calibration_mode"] == "codeword"
+    assert meta["calibration_circuits"] == 0
+    assert meta["circuits"]["calibration"] is None
+    assert meta["circuit_shot_executions"] == {
+        "calibration": 0, "test_per_shot_budget": [2700, 13500],
+    }
+    assert meta["timing"]["calibration_seconds"] < 1.0
+    hc_geometry = result["centroid_geometry"]["hc"]
+    assert len(hc_geometry) == 3
+    assert all(entry["centroid_source"] == "codeword" for entry in hc_geometry)
+    # The geometry shows the centroids pooled from every codeword at the
+    # largest shot budget; the reported HC is cross-fitted.
+    assert [entry["centroids"] for entry in hc_geometry] == \
+        result["sweep"][-1]["hc_self"]["centroids"][0]
+    for rep in result["sweep"]:
+        assert set(rep["decoders"]) == {"HC", "EC", "fixed"}
+        assert rep["n_trials"] == 27
+        assert rep["hc_self"]["all_position_recovery"] >= \
+            rep["decoders"]["HC"]["all_position_recovery"]
+    # The default mode is unchanged.
+    isolate = bm.run_benchmark(_args())["meta"]
+    assert isolate["calibration_mode"] == "isolate"
+    assert isolate["calibration_circuits"] == 9
+
+
+@pytest.mark.parametrize("overrides", [
+    dict(levels=4, labels="full"),
+    dict(positions=2, trials=2),
+])
+def test_run_benchmark_codeword_mode_with_K_and_trials(overrides):
+    result = bm.run_benchmark(_args(calibration_mode="codeword", **overrides))
+    rep = result["sweep"][0]
+    assert rep["n_trials"] == rep["n_codewords"] * overrides.get("trials", 1)
+    assert rep["decoders"]["HC"]["all_position_recovery"] == 1.0
+    assert rep["hc_self"]["all_position_recovery"] == 1.0
+
+
+def test_codeword_mode_runs_cannot_resume_other_settings(tmp_path):
+    settings = ["lqcloud_mq02", 1, 3, list(bm.ALL_CODEWORDS), [], 1, None]
+    codeword_settings = settings + [{"calibration_mode": "codeword"}]
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    stored = {"test:100:0": [{"000": 100}]}
+    (run_dir / bm.RAW_COUNTS_FILE).write_text(
+        json.dumps({"_settings": codeword_settings, **stored}),
+        encoding="utf-8")
+    with pytest.raises(SystemExit):
+        bm.Checkpoint(None, resume=run_dir, settings=settings)
+    resumed = bm.Checkpoint(None, resume=run_dir, settings=codeword_settings)
+    assert resumed.calls == stored
 
 
 def test_run_benchmark_records_timing_and_circuit_stats():
