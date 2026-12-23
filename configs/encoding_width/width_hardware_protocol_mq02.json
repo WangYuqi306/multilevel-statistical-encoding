@@ -1,0 +1,51 @@
+{
+  "id": "day3c2b-mq02-v1",
+  "base_commit": "a6dc2a0",
+  "processor": "MQ02",
+  "condition": "post-encoding",
+  "positions": 3,
+  "labels": 20,
+  "cal_shots": 2000,
+  "test_shots": [
+    100,
+    500,
+    1000,
+    2000
+  ],
+  "orders": [
+    [
+      "1q20p",
+      "2q5p",
+      "3q3p",
+      "5qbinary"
+    ],
+    [
+      "5qbinary",
+      "3q3p",
+      "2q5p",
+      "1q20p"
+    ],
+    [
+      "2q5p",
+      "5qbinary",
+      "1q20p",
+      "3q3p"
+    ]
+  ],
+  "primary_decoder": "HC",
+  "reference_decoders": [
+    "EC",
+    "Fixed"
+  ],
+  "primary_metric": "all_position_recovery",
+  "threshold": 0.95,
+  "pilot_round": 1,
+  "include_pilot_if_protocol_unchanged": true,
+  "require_integrity_audit": true,
+  "performance_based_exclusion": false,
+  "automatic_retry": false,
+  "calibration_reuse": "within_block_only",
+  "test_sampling": "independent",
+  "config_sha256": "587b9b64c3621faeb2e7bd85babc39a203bb591d08130cdd6be6a0cafc095ae4",
+  "diagnostic_sha256": "3ecb72990285a5709fef1206b645f621d1299a31e2e20a2819251b3611e271c1"
+}
