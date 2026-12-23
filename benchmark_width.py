@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 from tqeb.backends.aer_backend import NOISE_PRESETS, make_backend, run_circuits
 from tqeb.codebooks import available_encoding_schemes, get_encoding_scheme
 from tqeb.decoding import calibrate_hc, evaluate_recovery, expected_centroids
+from tqeb.width_config import resolve_layers
 from tqeb.encoding import (
     AMINO_ACIDS, build_all_calibration_circuits, build_codeword_circuit,
     load_layers,
@@ -44,14 +45,16 @@ def parse_args(argv=None):
     p.add_argument("--trials", type=positive_int, default=1)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--layers", type=Path, default=None)
+    p.add_argument("--condition", choices=("identity", "post-encoding"), default=None)
+    p.add_argument("--width-config", type=Path, default=None)
     p.add_argument("--output", type=Path, default=Path("results/width"))
     return p.parse_args(argv)
 
 
-def prepare(args):
+def prepare(args, *, resolved=None):
     scheme = get_encoding_scheme(args.scheme)
     width, K, n_pos = scheme.qubits_per_pos, scheme.K, args.positions
-    layers = load_layers(args.layers, qubits_per_pos=width)
+    layers, _ = resolved if resolved is not None else resolve_layers(args, width, load_layers)
     calibrations = build_all_calibration_circuits(
         layers, n_pos=n_pos, K=K, qubits_per_pos=width)
     codewords = [scheme.circuit_codeword(aa) for aa in AMINO_ACIDS]
@@ -85,7 +88,8 @@ def resource_accounting(n_cal: int, n_test: int, cal_shots: int,
 
 
 def execute(args, runner=run_circuits, backend_factory=make_backend):
-    scheme, layers, cal, codewords, tests = prepare(args)
+    resolved = resolve_layers(args, get_encoding_scheme(args.scheme).qubits_per_pos, load_layers)
+    scheme, layers, cal, codewords, tests = prepare(args, resolved=resolved)
     width, K, n_pos = scheme.qubits_per_pos, scheme.K, args.positions
     simulator, backend_meta = backend_factory(
         args.preset, n_qubits=width * n_pos, seed_simulator=args.seed)
@@ -136,8 +140,9 @@ def execute(args, runner=run_circuits, backend_factory=make_backend):
         "cal_shots": args.cal_shots, "test_shots": args.test_shots,
         "trials": args.trials, "seed": args.seed,
         "layers": layers,
+        "post_encoding": resolved[1],
         "layers_note": ("identity / depth-0 SOFTWARE CHECK; not Figure 3"
-                        if args.layers is None else "explicit fixed local rotations"),
+                        if resolved[1]["condition"] == "identity" else "explicit fixed local rotations"),
         "codebook": {
             aa: {"level_indices": list(scheme.indices(aa)),
                  "probabilities": list(scheme.probabilities(aa)),
