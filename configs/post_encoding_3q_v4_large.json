@@ -1,0 +1,20 @@
+{
+  "comment": "V4-large depth-3 post-encoding rotation layers (3 local qubits x 3 layers). Source: angle_code/v4_fixed_params.json, key \"3\" -> \"large\". The same parameters are used on every platform in the cross-platform comparison.",
+  "layers_per_qubit": [
+    [
+      {"alpha": 2.9362, "phi": 0.4263},
+      {"alpha": -0.368, "phi": -1.9545},
+      {"alpha": -2.5285, "phi": -2.541}
+    ],
+    [
+      {"alpha": 2.5842, "phi": -2.1551},
+      {"alpha": -1.3619, "phi": 0.1618},
+      {"alpha": -2.3607, "phi": -0.9736}
+    ],
+    [
+      {"alpha": -1.1997, "phi": 2.3183},
+      {"alpha": -2.3992, "phi": -1.0882},
+      {"alpha": -1.5814, "phi": -2.7168}
+    ]
+  ]
+}

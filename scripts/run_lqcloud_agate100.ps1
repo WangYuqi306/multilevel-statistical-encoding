@@ -17,7 +17,7 @@ $common = @(
     "--b", "1",
     "--positions", "3",
     "--labels", "20aa",
-    "--layers", "results/lqcloud_layers_v4_large.json",
+    "--layers", "configs/post_encoding_3q_v4_large.json",
     "--lqcloud-layout", "0,1,2,3,4,5,6,7,8",
     "--cal-shots", "2000",
     "--test-shots", "2000",

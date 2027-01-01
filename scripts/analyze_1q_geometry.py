@@ -1,7 +1,7 @@
 """Day 3B-1A: deterministic, analytic 1Q geometry (NO sampling or tuning).
 
 Run from repository root:
-  python scripts/analyze_1q_geometry.py --layers results/lqcloud_layers_v4_large.json
+  python scripts/analyze_1q_geometry.py --layers configs/post_encoding_3q_v4_large.json
 
 Outputs to results/width/day3b1a by default. Does not alter encoding.py or
 benchmark_width.py. The 20theta clamp is a prespecified Tessa-inspired control,
@@ -180,7 +180,7 @@ def analyze(layers_path: Path, output_dir: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--layers', type=Path, default=ROOT / 'results/lqcloud_layers_v4_large.json')
+    parser.add_argument('--layers', type=Path, default=ROOT / 'configs/post_encoding_3q_v4_large.json')
     parser.add_argument('--out', type=Path, default=ROOT / 'results/width/day3b1a')
     args = parser.parse_args()
     for row in analyze(args.layers, args.out):

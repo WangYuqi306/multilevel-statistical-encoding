@@ -305,7 +305,7 @@ class TestIntegration(unittest.TestCase):
         args = bb.parse_args(["--backend", "lqcloud_mq02", "--profile", "pair",
                               "--tau", str(math.pi/32), "--b", "1",
                               "--lqcloud-layout", "0,1,2,3,4,5,6,7,8",
-                              "--layers", "results/lqcloud_layers_v4_large.json",
+                              "--layers", "configs/post_encoding_3q_v4_large.json",
                               "--test-shots", "2000"])
         with patch("tqeb.backends.lqcloud.make_lqcloud_backend") as factory:
             with contextlib.redirect_stdout(io.StringIO()) as captured:

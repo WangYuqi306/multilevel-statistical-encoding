@@ -1,0 +1,160 @@
+{
+  "claim": "Post-encoding parameters for both representations were fixed a priori and were not selected based on decoding performance.",
+  "depth": 3,
+  "get_fixed_layers_compatible": {
+    "3": {
+      "v4_large": [
+        [
+          {
+            "alpha": 2.9362,
+            "phi": 0.4263
+          },
+          {
+            "alpha": -0.368,
+            "phi": -1.9545
+          },
+          {
+            "alpha": -2.5285,
+            "phi": -2.541
+          }
+        ],
+        [
+          {
+            "alpha": 2.5842,
+            "phi": -2.1551
+          },
+          {
+            "alpha": -1.3619,
+            "phi": 0.1618
+          },
+          {
+            "alpha": -2.3607,
+            "phi": -0.9736
+          }
+        ],
+        [
+          {
+            "alpha": -1.1997,
+            "phi": 2.3183
+          },
+          {
+            "alpha": -2.3992,
+            "phi": -1.0882
+          },
+          {
+            "alpha": -1.5814,
+            "phi": -2.7168
+          }
+        ],
+        [
+          {
+            "alpha": -1.1997,
+            "phi": 2.3183
+          },
+          {
+            "alpha": -0.368,
+            "phi": -1.9545
+          },
+          {
+            "alpha": -2.5285,
+            "phi": -2.541
+          }
+        ],
+        [
+          {
+            "alpha": 2.5842,
+            "phi": -2.1551
+          },
+          {
+            "alpha": -1.3619,
+            "phi": 0.1618
+          },
+          {
+            "alpha": -2.3607,
+            "phi": -0.9736
+          }
+        ]
+      ]
+    }
+  },
+  "layers_per_qubit": [
+    [
+      {
+        "alpha": 2.9362,
+        "phi": 0.4263
+      },
+      {
+        "alpha": -0.368,
+        "phi": -1.9545
+      },
+      {
+        "alpha": -2.5285,
+        "phi": -2.541
+      }
+    ],
+    [
+      {
+        "alpha": 2.5842,
+        "phi": -2.1551
+      },
+      {
+        "alpha": -1.3619,
+        "phi": 0.1618
+      },
+      {
+        "alpha": -2.3607,
+        "phi": -0.9736
+      }
+    ],
+    [
+      {
+        "alpha": -1.1997,
+        "phi": 2.3183
+      },
+      {
+        "alpha": -2.3992,
+        "phi": -1.0882
+      },
+      {
+        "alpha": -1.5814,
+        "phi": -2.7168
+      }
+    ],
+    [
+      {
+        "alpha": -1.1997,
+        "phi": 2.3183
+      },
+      {
+        "alpha": -0.368,
+        "phi": -1.9545
+      },
+      {
+        "alpha": -2.5285,
+        "phi": -2.541
+      }
+    ],
+    [
+      {
+        "alpha": 2.5842,
+        "phi": -2.1551
+      },
+      {
+        "alpha": -1.3619,
+        "phi": 0.1618
+      },
+      {
+        "alpha": -2.3607,
+        "phi": -0.9736
+      }
+    ]
+  ],
+  "n_qubits_per_residue": 5,
+  "provenance": {
+    "base_params": "C:\\Users\\flashpoint\\Desktop\\Trae\\gitee\\sub\\quantum-protein-folding\\angle_code\\v4_fixed_params.json",
+    "base_params_sha256": "6f20ba93e01bcbab165bae036d50613608cd607a8a410c8b761751735b5698a2",
+    "sampling_rule": "额外 qubit k∈{3,4} 的第 j 层参数从 V4-large 原 3 qubit 的同层 (alpha,phi) 池中固定-seed 均匀抽取；前 3 qubit 参数原样复用",
+    "seed": 20260907
+  },
+  "strength": "v4_large"
+}

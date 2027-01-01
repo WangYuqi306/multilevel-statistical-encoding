@@ -7,7 +7,7 @@ Extract the patch at the repository root, preserving the `scripts/` and `test/` 
 
 ## Run (Windows PowerShell)
 ```powershell
-python scripts/analyze_1q_geometry.py --layers results/lqcloud_layers_v4_large.json --out results/width/day3b1a
+python scripts/analyze_1q_geometry.py --layers configs/post_encoding_3q_v4_large.json --out results/width/day3b1a
 python -m pytest -q test/test_1q_geometry.py
 python -m pytest -q test/
 ```

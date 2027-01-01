@@ -25,7 +25,7 @@ def test_qiskit_crosscheck():
     from qiskit import QuantumCircuit
     from qiskit.quantum_info import Statevector
     import json
-    source = json.loads((ROOT / 'results/lqcloud_layers_v4_large.json').read_text())
+    source = json.loads((ROOT / 'configs/post_encoding_3q_v4_large.json').read_text())
     layers = source['layers_per_qubit'][0]
     u = geo.unitary(layers)
     for scheme in geo.SCHEMES:
@@ -41,7 +41,7 @@ def test_qiskit_crosscheck():
 
 def test_stationary_formula_and_monotonicity():
     import json
-    layers = json.loads((ROOT / 'results/lqcloud_layers_v4_large.json').read_text())['layers_per_qubit'][0]
+    layers = json.loads((ROOT / 'configs/post_encoding_3q_v4_large.json').read_text())['layers_per_qubit'][0]
     u = geo.unitary(layers)
     a, b = geo.measurement_coefficients(u)
     for t in [0, 0.1, 0.6, 1.2, 2.0, math.pi]:
@@ -53,7 +53,7 @@ def test_stationary_formula_and_monotonicity():
 
 
 def test_outputs_and_geometry(tmp_path):
-    rows = geo.analyze(ROOT / 'results/lqcloud_layers_v4_large.json', tmp_path)
+    rows = geo.analyze(ROOT / 'configs/post_encoding_3q_v4_large.json', tmp_path)
     lookup = {(r['condition'], r['scheme']): r for r in rows}
     assert lookup['Identity', '20P']['min_pairwise_gap'] == pytest.approx(1 / 19)
     assert lookup['Identity', '20A']['min_pairwise_gap'] == pytest.approx(1 / 361)
