@@ -28,8 +28,8 @@ def test_endpoints():
 
 
 def test_reproducible(tmp_path):
-    source=Path(__file__).resolve().parents[1]/'results/width/day3b1a/centroids.csv'
-    if not source.exists(): pytest.skip('local Day 3B-1A output required')
+    source=Path(__file__).resolve().parents[1]/'results/width/1q_geometry/centroids.csv'
+    if not source.exists(): pytest.skip('local geometry output required')
     a=m.analyze(source,tmp_path/'a',(10,),20,4,7)
     b=m.analyze(source,tmp_path/'b',(10,),20,4,7)
     assert a==b

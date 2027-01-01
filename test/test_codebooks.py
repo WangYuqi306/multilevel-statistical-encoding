@@ -1,4 +1,4 @@
-"""Day 3A-2 codebook invariants and legacy-circuit compatibility."""
+"""Codebook invariants and legacy-circuit compatibility."""
 from collections import Counter
 from dataclasses import FrozenInstanceError
 

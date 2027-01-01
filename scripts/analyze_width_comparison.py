@@ -1,4 +1,4 @@
-"""Day 3B-2C: read-only analysis of audited matched-width runs."""
+"""Read-only analysis of audited matched-width runs."""
 import argparse, csv, hashlib, json, platform
 from pathlib import Path
 from collections import defaultdict

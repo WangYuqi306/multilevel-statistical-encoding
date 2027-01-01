@@ -1,4 +1,4 @@
-"""Frozen Day 3B-2B batch driver. Run from repository root."""
+"""Frozen matched-width batch driver. Run from repository root."""
 import argparse
 import csv
 import hashlib

@@ -1,4 +1,4 @@
-"""Day 3A-3 driver tests (no cloud calls)."""
+"""Width benchmark driver tests (no cloud calls)."""
 import json
 from pathlib import Path
 

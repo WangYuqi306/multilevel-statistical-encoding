@@ -1,4 +1,4 @@
-"""Day 2B tests. Real Qiskit/Aer checks are skipped only if unavailable."""
+"""Longitudinal-bias benchmark tests. Real Qiskit/Aer checks are skipped only if unavailable."""
 import contextlib
 import importlib.util
 import io
@@ -246,7 +246,7 @@ class TestBiasCircuits(unittest.TestCase):
         exact = bb.recovery(test, ["M01"], 1, actual, nominal, actual, nominal, exact=True)
         self.assertTrue(all("wilson_95" not in v for v in exact["decoders"].values()))
 
-    def test_analytic_centroids_agree_with_day2a_identity(self):
+    def test_analytic_centroids_agree_with_identity_layers(self):
         c = bb.Condition("ON", math.pi/4, 0.5)
         m = bb.expected_bias_centroids([[],[],[]], 1, c)[0][0]
         np.testing.assert_allclose(list(m.values()), [0.14455480794506476,

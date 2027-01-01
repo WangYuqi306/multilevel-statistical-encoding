@@ -1,6 +1,6 @@
-# Day 2C Experiment A: LQCloud MQ02 longitudinal-bias benchmark.
+# LQCloud MQ02 longitudinal-bias benchmark.
 #
-# Parameters locked in Day 2B (weak-drive candidate):
+# Fixed parameters (weak drive):
 #   tau = pi/32 = 0.09817477042468103, b = 1 (OFF is b = 0).
 # Layout 0..8 verified by verify_lqcloud_readout.py (PASS, 11/11).
 # 2000 shots per circuit, 20 amino-acid codewords, 3 positions (9 qubits).

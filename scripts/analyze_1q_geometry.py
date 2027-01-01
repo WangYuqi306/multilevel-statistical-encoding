@@ -1,9 +1,9 @@
-"""Day 3B-1A: deterministic, analytic 1Q geometry (NO sampling or tuning).
+"""Deterministic, analytic 1Q geometry (NO sampling or tuning).
 
 Run from repository root:
   python scripts/analyze_1q_geometry.py --layers configs/post_encoding_3q_v4_large.json
 
-Outputs to results/width/day3b1a by default. Does not alter encoding.py or
+Outputs to results/width/1q_geometry by default. Does not alter encoding.py or
 benchmark_width.py. The 20theta clamp is a prespecified Tessa-inspired control,
 not an assertion that all Tessa experiments use the same interval.
 """
@@ -181,7 +181,7 @@ def analyze(layers_path: Path, output_dir: Path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--layers', type=Path, default=ROOT / 'configs/post_encoding_3q_v4_large.json')
-    parser.add_argument('--out', type=Path, default=ROOT / 'results/width/day3b1a')
+    parser.add_argument('--out', type=Path, default=ROOT / 'results/width/1q_geometry')
     args = parser.parse_args()
     for row in analyze(args.layers, args.out):
         print(f"{row['condition']:12s} {row['scheme']:7s} min_gap={row['min_pairwise_gap']:.9f} "

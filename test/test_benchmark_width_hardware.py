@@ -48,8 +48,8 @@ def test_tamper(tmp_path):
 def test_block(scheme,n,total):
     pytest.importorskip('qiskit'); pytest.importorskip('qiskit_aer')
     from benchmark_width_hardware import prepare_block,summarize
-    mapping=ROOT/'results/width/day3c1_mq02/validated_mapping.json'
-    assert mapping.exists(), 'Copy audited Day 3C-1B directory into repository'
+    mapping=ROOT/'configs/diagnostic/validated_mapping.json'
+    assert mapping.exists(), 'Diagnostic evidence missing from configs/diagnostic'
     m,cs=prepare_block(scheme,0,mapping,ROOT/'configs/encoding_width/prespecified_post_encoding_parameters.json')
     assert len(cs)==n and sum(r['shots'] for r in m['plan'])==total
     # Deterministic synthetic counts, no cloud. Avoid expensive 15Q statevectors.

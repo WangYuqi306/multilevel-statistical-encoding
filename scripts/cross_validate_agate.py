@@ -10,8 +10,8 @@ in the SI audit:
   - pooled     : centroids pooled from every codeword, including the one being
                  judged (the in-sample / optimistic estimate).
 
-Uses only the project's own decoding.py (numpy only; no Qiskit, no SDK, no
-hardware submission).  It also localises each recovery error to a single
+Uses only the project's own decoding.py (numpy only; no simulator, no SDK,
+no hardware submission).  It also localises each recovery error to a single
 (position, logical qubit, level) and emits the three CSVs consumed by the SI
 figure.
 

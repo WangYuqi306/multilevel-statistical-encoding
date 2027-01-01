@@ -1,8 +1,8 @@
-# Day 2C Experiment A: LQCloud AGate-100 longitudinal-bias benchmark.
+# LQCloud AGate-100 longitudinal-bias benchmark.
 #
-# Same locked parameters as MQ02 (tau = pi/32, b = 1), independent device.
+# Same fixed parameters as MQ02 (tau = pi/32, b = 1), independent device.
 # Layout 0..8 must be re-verified on this device before the real run:
-#   python scripts/verify_lqcloud_readout.py --backend lqcloud_agate100 --layout 0,1,2,3,4,5,6,7,8 --shots 200 --output results/diagnostics/lqcloud_agate100_day2c.jsonl --execute
+#   python scripts/verify_lqcloud_readout.py --backend lqcloud_agate100 --layout 0,1,2,3,4,5,6,7,8 --shots 200 --output results/diagnostics/lqcloud_agate100.jsonl --execute
 # Calibration centroids are NOT shared with MQ02; every device recalibrates.
 
 param(

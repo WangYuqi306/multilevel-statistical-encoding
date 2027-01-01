@@ -1,4 +1,4 @@
-"""Day 3B-1C: Monte Carlo calibration, exact binomial test recovery."""
+"""Monte Carlo calibration, exact binomial test recovery."""
 from __future__ import annotations
 import argparse
 import hashlib
@@ -71,8 +71,8 @@ def analyze(source, out, shots=(100,500,1000,2000), cal_shots=2000, repeats=1000
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--centroids',type=Path,default=Path('results/width/day3b1a/centroids.csv'))
-    parser.add_argument('--out',type=Path,default=Path('results/width/day3b1c'))
+    parser.add_argument('--centroids',type=Path,default=Path('results/width/1q_geometry/centroids.csv'))
+    parser.add_argument('--out',type=Path,default=Path('results/width/1q_calibration'))
     parser.add_argument('--shots',type=int,nargs='+',default=list(base.DEFAULT_SHOTS))
     parser.add_argument('--cal-shots',type=int,default=2000)
     parser.add_argument('--repeats',type=int,default=1000)

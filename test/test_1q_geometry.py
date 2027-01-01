@@ -1,4 +1,4 @@
-"""Day 3B-1A geometry tests; independent Qiskit statevector cross-check."""
+"""Geometry tests; independent Qiskit statevector cross-check."""
 import importlib.util
 import math
 from pathlib import Path
@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location('day3b1a_geometry', ROOT / 'scripts/analyze_1q_geometry.py')
+spec = importlib.util.spec_from_file_location('single_qubit_geometry', ROOT / 'scripts/analyze_1q_geometry.py')
 geo = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(geo)
 

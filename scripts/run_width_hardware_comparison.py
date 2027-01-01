@@ -99,7 +99,7 @@ def scan(out,rows,mapping,config,receipts):
 
 def main(argv=None):
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--protocol',type=Path,default=ROOT/'configs/encoding_width/width_hardware_protocol_mq02.json'); p.add_argument('--mapping',type=Path,default=ROOT/'results/width/day3c1_mq02/validated_mapping.json'); p.add_argument('--width-config',type=Path,default=ROOT/'configs/encoding_width/prespecified_post_encoding_parameters.json'); p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--protocol',type=Path,default=ROOT/'configs/encoding_width/width_hardware_protocol_mq02.json'); p.add_argument('--mapping',type=Path,default=ROOT/'configs/diagnostic/validated_mapping.json'); p.add_argument('--width-config',type=Path,default=ROOT/'configs/encoding_width/prespecified_post_encoding_parameters.json'); p.add_argument('--output',type=Path,required=True)
     g=p.add_mutually_exclusive_group(); [g.add_argument('--'+x,action='store_true') for x in ['dry-run','pilot','resume','audit-only','status']]; p.add_argument('--execute',action='store_true'); a=p.parse_args(argv)
     require(a.execute==(a.pilot or a.resume),'--execute required exactly for pilot/resume')
     rows=plan(read(a.protocol)); out=a.output.resolve(); mapping=a.mapping.resolve(); config=a.width_config.resolve()

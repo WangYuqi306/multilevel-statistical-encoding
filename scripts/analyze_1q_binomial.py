@@ -1,4 +1,4 @@
-"""Day 3B-1B: exact binomial recovery for Day 3B-1A centroids.
+"""Exact binomial recovery for the single-qubit geometry centroids.
 
 Requires scipy. Uses fixed nearest-theoretical-centroid classification, equal
 class priors, independent shots, and no calibration/hardware noise.
@@ -204,8 +204,8 @@ def analyze(centroids_path, output_dir, shots=DEFAULT_SHOTS, n95_max=100_000_000
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--centroids',type=Path,default=Path('results/width/day3b1a/centroids.csv'))
-    p.add_argument('--out',type=Path,default=Path('results/width/day3b1b'))
+    p.add_argument('--centroids',type=Path,default=Path('results/width/1q_geometry/centroids.csv'))
+    p.add_argument('--out',type=Path,default=Path('results/width/1q_binomial'))
     p.add_argument('--shots',type=int,nargs='+',default=list(DEFAULT_SHOTS))
     p.add_argument('--n95-max',type=int,default=100_000_000)
     a=p.parse_args()

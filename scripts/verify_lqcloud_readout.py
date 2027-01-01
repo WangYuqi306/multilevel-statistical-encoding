@@ -1,4 +1,4 @@
-"""Day 2C: verify expected bit order on the selected LQCloud layout.
+"""Verify expected bit order on the selected LQCloud layout.
 
 Direct SDK counts only. The diagnostic checks basis-state readout, not whether
 the provider's SDK has reconstructed counts from probabilities, nor whether

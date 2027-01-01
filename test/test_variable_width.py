@@ -1,4 +1,4 @@
-"""Day 3A-1 variable-width tests; no hardware access."""
+"""Variable-width tests; no hardware access."""
 import pytest
 from tqeb.encoding import (all_codewords, load_layers, build_codeword_circuit,
                            build_all_calibration_circuits, AA_TO_CODEWORD)

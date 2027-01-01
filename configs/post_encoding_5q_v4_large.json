@@ -151,9 +151,9 @@
   ],
   "n_qubits_per_residue": 5,
   "provenance": {
-    "base_params": "C:\\Users\\flashpoint\\Desktop\\Trae\\gitee\\sub\\quantum-protein-folding\\angle_code\\v4_fixed_params.json",
+    "base_params": "angle_code/v4_fixed_params.json",
     "base_params_sha256": "6f20ba93e01bcbab165bae036d50613608cd607a8a410c8b761751735b5698a2",
-    "sampling_rule": "额外 qubit k∈{3,4} 的第 j 层参数从 V4-large 原 3 qubit 的同层 (alpha,phi) 池中固定-seed 均匀抽取；前 3 qubit 参数原样复用",
+    "sampling_rule": "additional qubits k in {3,4} draw their j-th layer from the same-layer pool of the reference three qubits by fixed-seed uniform sampling; the first three qubits are reused unchanged",
     "seed": 20260907
   },
   "strength": "v4_large"

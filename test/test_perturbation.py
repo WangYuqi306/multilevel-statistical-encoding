@@ -1,4 +1,4 @@
-"""Day 2A regression and mechanism tests; also runnable with unittest."""
+"""Perturbation regression and mechanism tests; also runnable with unittest."""
 
 from __future__ import annotations
 

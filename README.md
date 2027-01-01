@@ -22,6 +22,10 @@ It provides, as a runnable benchmark:
 - a local **Qiskit Aer** backend (ideal and noisy), with named noise presets;
 - recovery statistics with two complementary recovery metrics (see below).
 
+Besides the benchmark itself, the repository holds the experiment scripts of
+the paper *Compact Multilevel Statistical Encoding of the Amino-Acid Alphabet
+on Quantum Hardware* (see "Experiments" below).
+
 The CLI is K-configurable via `--levels` (K = 2..26, default 3); the
 20-amino-acid codeword set is defined only at K = 3.
 
@@ -53,14 +57,17 @@ letters (`K = 20` gives `'A'..'T'`, so codewords look like `'ABT'`). The
 pip install -e .            # package install (recommended)
 # or, to also run the notebook tutorial (adds jupyter and matplotlib):
 pip install -e ".[notebook]"
+# or, to also run the test suite (adds pytest):
+pip install -e ".[test]"
 # or, to also run on TianYan quantum hardware (adds cqlib 1.3.x):
 pip install -e ".[hardware]"
 # or: pip install -r requirements.txt  and run benchmark.py directly
 pytest                       # run the test suite
 ```
 
-Requires Python >= 3.10, qiskit >= 1.0, qiskit-aer >= 0.13.
-Validated with Python 3.12 / Qiskit 2.2.3 / qiskit-aer 0.17.2.
+Requires Python >= 3.10, qiskit >= 1.0, qiskit-aer >= 0.13, numpy >= 1.24,
+scipy >= 1.10.
+Validated with Python 3.12 / Qiskit 2.6.3 / qiskit-aer 0.17.2.
 
 ## Usage
 
@@ -217,6 +224,39 @@ hardware.
 > replaces the sequence with random seeds, which are recorded in the JSON
 > output under `meta.seeds`.
 
+## Experiments
+
+The following experiments are included next to the core benchmark.
+
+| Experiment | Entry point |
+|---|---|
+| Encoding-width comparison of four architectures (1Q, 2Q, 3Q, 5Q) on the simulator | `benchmark_width.py`, `scripts/run_width_comparison.py` |
+| Encoding-width comparison on MQ02 hardware | `benchmark_width_hardware.py`, `scripts/run_width_hardware_comparison.py` |
+| Controlled longitudinal-bias encoding | `benchmark_bias.py` |
+| Single-qubit geometry and finite-calibration analysis | `scripts/analyze_1q_geometry.py`, `scripts/analyze_1q_binomial.py`, `scripts/analyze_1q_calibration.py` |
+| Register scaling on TianYan-176 | `benchmark.py --backend tianyan176` |
+| Cross-platform comparison (8 platforms) | `benchmark.py` with the hardware backends listed above |
+| Independent re-derivation of the AGate-100 extended-register recovery | `scripts/cross_validate_agate.py` |
+
+The post-encoding rotation layers used by these experiments are frozen in
+`configs/`: `post_encoding_3q_v4_large.json` and `post_encoding_5q_v4_large.json`
+hold the layer parameters, and `configs/encoding_width/` holds the
+prespecified width parameters and the two experiment protocols. The MQ02
+readout diagnostic that the MQ02 width experiment is checked against is in
+`configs/diagnostic/`.
+
+The simulator-based width comparison verifies that the current commit
+descends from the commit recorded as `base_commit` in the protocol file, so
+run it from a checkout that includes the repository history.
+
+## Data availability
+
+The supporting data of the paper are archived on Zenodo:
+[10.5281/zenodo.25863925](https://doi.org/10.5281/zenodo.25863925). The
+archive holds the per-shot counts, the calibration products, the analysis
+summaries, the source data of the figures and the experiment registry; its
+README describes the file layout.
+
 ## Tutorial
 
 `notebooks/quickstart.ipynb` runs the same procedure step by step in a
@@ -251,17 +291,15 @@ python benchmark.py --preset asymmetric --layers examples/demo_layers_narrow_mar
 ```
 
 The example layers compress the analytic centroid margin to ~0.10; asymmetric
-readout then displaces the measured centroids. Result: **HC** (calibrated)
-recovers ~1.0, **EC** (expected centroids) plateaus near 0.63, and **fixed**
-boundaries fail almost completely. Extra test shots remove the sampling part
-of the EC loss (~0.49 at 100 shots vs ~0.63 at 2000 with `--trials 20`) but
-not the systematic part: the error is a decoder-reference misalignment, so
-EC stays well below HC at every shot budget.
+readout then displaces the measured centroids. At 2000 shots, **HC**
+(calibrated) recovers ~1.0, **EC** (expected centroids) reaches ~0.63, and
+**fixed** boundaries fail almost completely. The measured centroids lie close
+to the EC decision boundaries, making calibration particularly effective over
+the tested shot budgets.
 
 The converse also holds: with depth-0 circuits (ideal margin 0.5), even heavy
-symmetric noise leaves EC at ~1.0, because the affine distortion
-`p -> (1-2e)p + e` preserves nearest-centroid decisions. Calibration becomes
-consequential only when margins are narrow.
+symmetric noise leaves EC recovery near 1.0 in the demonstration. Centroid
+compression makes decoding more sensitive to reference misalignment.
 
 ## Custom local rotation layers
 
@@ -282,10 +320,19 @@ src/tqeb/            encoding.py (K-configurable level math, codebook, circuits)
 test/                pytest suite (mirrors src structure)
 examples/            demo_layers_narrow_margin.json
 notebooks/           quickstart.ipynb (end-to-end tutorial)
+configs/             frozen post-encoding layers, width parameters and
+                     experiment protocols (configs/diagnostic/ holds the MQ02
+                     readout diagnostic)
+scripts/             batch drivers and analysis scripts of the experiments
+docs/                experiment documentation (longitudinal bias,
+                     single-qubit analysis, encoding-width comparison)
 benchmark.py         CLI entry point
+benchmark_bias.py    controlled longitudinal-bias experiment
+benchmark_width.py   encoding-width comparison (simulator)
+benchmark_width_hardware.py  encoding-width comparison (MQ02 hardware)
 ```
 
 ## License
 
-MIT (see LICENSE). No raw hardware datasets are included; the noise presets
-are illustrative tiers, not calibrated processor models.
+MIT (see LICENSE). The main experimental datasets are archived on Zenodo;
+the noise presets are illustrative tiers, not calibrated processor models.

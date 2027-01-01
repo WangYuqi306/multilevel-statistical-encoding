@@ -1,4 +1,4 @@
-"""Day 2A: exact ternary single-qubit mechanism scan; no remote jobs.
+"""Exact ternary single-qubit mechanism scan; no remote jobs.
 
 Run from the repository root:
     python scripts/simulate_bias_mechanism.py

@@ -20,6 +20,8 @@ htmlcov/
 
 # Results (regenerable analysis artifacts)
 results/
+results-bias/
+results-bias.zip
 
 # Temporary patch / collaborator exchange directories
 tem/
