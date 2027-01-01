@@ -12,6 +12,7 @@ from tqeb.encoding import (
     build_all_calibration_circuits,
     build_codeword_circuit,
     load_layers,
+    state_labels,
 )
 from tqeb.decoding import (
     calibrate_hc,
@@ -19,7 +20,10 @@ from tqeb.decoding import (
     centroid_order,
     classify_centroid_single,
     classify_fixed_single,
+    codeword_fold,
     counts_to_p1_per_qubit,
+    derive_codeword_centroids,
+    evaluate_codeword_recovery,
     evaluate_recovery,
     expected_centroids,
     hamming_distance,
@@ -239,3 +243,119 @@ def test_end_to_end_recovery_ideal_k4():
         d = rep["decoders"][name]
         assert d["all_position_recovery"] == 1.0
         assert d["codeword_recovery"] == 1.0
+
+
+# ---- HC centroids derived from the codeword test counts (cross-fit) ----
+
+# P(1) read by a qubit prepared in each level: shifted away from the ideal
+# 0 / 0.5 / 1, so that only centroids following the shift decode correctly.
+SHIFTED = {"0": 0.3, "M": 0.7, "1": 1.0}
+
+
+def _shifted_counts(codeword, shots=1000):
+    """Counts of one position whose qubit q reads P(1) = SHIFTED[codeword[q]]
+    exactly (one bitstring per qubit)."""
+    counts = {"000": shots}
+    for q in range(3):
+        bit = ["0", "0", "0"]
+        bit[2 - q] = "1"  # MSB-first: bitstring[2 - q] is qubit q
+        ones = round(SHIFTED[codeword[q]] * shots)
+        counts["".join(bit)] = ones
+        counts["000"] -= ones
+    return {bs: c for bs, c in counts.items() if c}
+
+
+def _shifted_test_results(codewords, trials=1):
+    return [(i, t, _shifted_counts(cw))
+            for i, cw in enumerate(codewords) for t in range(trials)]
+
+
+@pytest.mark.parametrize("K", [2, 3, 4, 5, 8])
+def test_codeword_folds_keep_every_level(K):
+    codewords = list(all_codewords(K))
+    folds = [codeword_fold(cw, K) for cw in codewords]
+    assert len(set(folds)) == K
+    # With one fold left out every (qubit, level) is still pooled from
+    # K * (K - 1) codewords.
+    for fold in range(K):
+        kept = [cw for cw, f in zip(codewords, folds) if f != fold]
+        for q in range(3):
+            for label in state_labels(K):
+                assert sum(cw[q] == label for cw in kept) == K * (K - 1)
+
+
+def test_derive_codeword_centroids_pools_the_trials():
+    codewords = list(ALL_CODEWORDS)
+    test = _shifted_test_results(codewords, trials=2)
+    hc = derive_codeword_centroids(test, codewords, 1)
+    for q in range(3):
+        for label, value in SHIFTED.items():
+            assert hc[0][q][label] == pytest.approx(value)
+
+    # Empty counts are skipped; an excluded fold is not pooled.
+    test[0] = (0, 0, {})
+    assert derive_codeword_centroids(test, codewords, 1) == hc
+    fold_0 = [i for i, cw in enumerate(codewords) if codeword_fold(cw) == 0]
+    assert derive_codeword_centroids(
+        test, codewords, 1, exclude_indices=fold_0) == hc
+
+
+def test_derive_codeword_centroids_fail_closed():
+    codewords = list(ALL_CODEWORDS)
+    test = _shifted_test_results(codewords)
+    # Codewords 18..26 are the only ones with '1' on qubit 0.
+    with pytest.raises(RuntimeError, match="codeword calibration fail-closed"):
+        derive_codeword_centroids(test, codewords, 1,
+                                  exclude_indices=range(18, 27))
+    # A tested subset that leaves a level out of a qubit cannot be pooled.
+    with pytest.raises(RuntimeError, match="codeword calibration fail-closed"):
+        derive_codeword_centroids(
+            [(0, 0, _shifted_counts("0M1"))], ["0M1"], 1)
+
+
+def test_evaluate_codeword_recovery_cross_fit(monkeypatch):
+    import tqeb.decoding as decoding
+    codewords = list(ALL_CODEWORDS)
+    test = _shifted_test_results(codewords)
+    ec = expected_centroids(load_layers(None), n_pos=1)
+    calls = []
+    derive = decoding.derive_codeword_centroids
+
+    def spy(test_results, codewords_, n_pos, K=3, exclude_indices=(), *,
+            qubits_per_pos=3):
+        calls.append(set(exclude_indices))
+        return derive(test_results, codewords_, n_pos, K=K,
+                       exclude_indices=exclude_indices,
+                       qubits_per_pos=qubits_per_pos)
+
+    monkeypatch.setattr(decoding, "derive_codeword_centroids", spy)
+    rep = evaluate_codeword_recovery(test, codewords, 1, ec)
+
+    folds = [codeword_fold(cw) for cw in codewords]
+    assert calls == [{i for i, f in enumerate(folds) if f == fold}
+                     for fold in range(3)]
+    assert rep["n_trials"] == 27 and rep["n_skipped"] == 0
+    assert rep["decoders"]["HC"]["codeword_recovery"] == 1.0
+    # EC and fixed are not calibrated and lose every codeword with a '0'.
+    for name in ("EC", "fixed"):
+        assert rep["decoders"][name]["codeword_recovery"] == pytest.approx(8 / 27)
+
+
+def test_evaluate_codeword_recovery_k4():
+    codewords = list(all_codewords(4))
+    shift = dict(zip(("0", "A", "B", "1"), (0.2, 0.45, 0.7, 1.0)))
+    test = []
+    for i, cw in enumerate(codewords):
+        counts = {"000": 1000}
+        for q in range(3):
+            bit = ["0"] * 3
+            bit[2 - q] = "1"
+            ones = round(shift[cw[q]] * 1000)
+            counts["".join(bit)] = ones
+            counts["000"] -= ones
+        test.append((i, 0, {bs: c for bs, c in counts.items() if c}))
+    ec = expected_centroids(load_layers(None), n_pos=1, K=4)
+    rep = evaluate_codeword_recovery(test, codewords, 1, ec, K=4)
+    assert rep["n_trials"] == 64
+    assert rep["decoders"]["HC"]["all_position_recovery"] == 1.0
+    assert rep["decoders"]["EC"]["all_position_recovery"] < 1.0

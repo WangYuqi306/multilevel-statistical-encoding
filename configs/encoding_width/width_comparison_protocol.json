@@ -1,0 +1,38 @@
+{
+  "protocol_version": "day3b2b-v1",
+  "base_commit": "ba42999",
+  "schemes": [
+    "1q20p",
+    "2q5p",
+    "3q3p",
+    "5qbinary"
+  ],
+  "conditions": [
+    "identity",
+    "post-encoding"
+  ],
+  "backend": "aer",
+  "preset": "none",
+  "positions": 3,
+  "cal_shots": 2000,
+  "test_shots": [
+    100,
+    500,
+    1000,
+    2000
+  ],
+  "trials": 1,
+  "n_blocks_per_condition": 10,
+  "master_seed": 20260909,
+  "calibration_reuse": "within_block",
+  "test_sampling": "independent_batches",
+  "width_config": "configs/encoding_width/prespecified_post_encoding_parameters.json",
+  "width_config_canonical_sha256": "7ee21fc1382476768fb02fd19a4b9779d39068578b57b09ec8bb35089b6f828e",
+  "primary_decoder": "HC",
+  "reference_decoders": [
+    "EC",
+    "fixed"
+  ],
+  "primary_metric": "all_position_recovery",
+  "recovery_target": 0.95
+}

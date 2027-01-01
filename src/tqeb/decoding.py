@@ -8,7 +8,9 @@ Implements the three decoders:
 
   - HC   (hardware-calibrated): nearest-centroid classification against
          centroids measured from state-selective calibration circuits
-         (QUBITS_PER_POS*K circuits per residue position; 9 for K = 3);
+         (QUBITS_PER_POS*K circuits per residue position; 9 for K = 3), or
+         derived from the test counts of the codewords themselves
+         (cross-fitted; see evaluate_codeword_recovery);
   - EC   (expected-centroid): nearest-centroid classification against
          analytically expected, noise-free centroids (the ideal level
          probabilities k/(K-1), after propagating the preparation and any
@@ -32,6 +34,7 @@ Dependencies: numpy (analytic state propagation).
 
 from __future__ import annotations
 
+import collections.abc
 import math
 
 import numpy as np
@@ -136,6 +139,8 @@ def expected_centroids(
     layers_per_qubit: list[list[dict]],
     n_pos: int,
     K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
 ) -> list[list[dict[str, float]]]:
     """Analytic noise-free centroids for every (position, local qubit).
 
@@ -149,10 +154,12 @@ def expected_centroids(
     With no layers (depth 0) the centroids are exactly the ideal level
     probabilities k/(K-1) ({0, 0.5, 1} for K = 3).
     """
+    if len(layers_per_qubit) != qubits_per_pos:
+        raise ValueError("layers_per_qubit width does not match qubits_per_pos")
     labels = state_labels(K)
     thetas = dict(zip(labels, encoding_angles(K)))
     base_centroids = []
-    for q_local in range(QUBITS_PER_POS):
+    for q_local in range(qubits_per_pos):
         cent = {}
         for state in labels:
             theta = thetas[state]
@@ -176,6 +183,8 @@ def calibrate_hc(
     n_pos: int,
     calibration_shots: int,
     K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
 ) -> list[list[dict[str, float]]]:
     """Derive hardware-calibrated centroids from state-selective circuits.
 
@@ -199,9 +208,11 @@ def calibrate_hc(
         (fail-closed: degenerate centroids must never silently enter the
         decoding statistics).
     """
+    if qubits_per_pos < 1:
+        raise ValueError("qubits_per_pos must be positive")
     labels = state_labels(K)
     per_pos_centroids = [
-        [{lab: math.nan for lab in labels} for _ in range(QUBITS_PER_POS)]
+        [{lab: math.nan for lab in labels} for _ in range(qubits_per_pos)]
         for _ in range(n_pos)
     ]
     n_missing = 0
@@ -209,8 +220,8 @@ def calibrate_hc(
         if not counts:
             n_missing += 1
             continue
-        p1_list = counts_to_p1_per_qubit(counts, n_qubits=n_pos * QUBITS_PER_POS)
-        q_global = target_pos * QUBITS_PER_POS + target_q_local
+        p1_list = counts_to_p1_per_qubit(counts, n_qubits=n_pos * qubits_per_pos)
+        q_global = target_pos * qubits_per_pos + target_q_local
         per_pos_centroids[target_pos][target_q_local][state_label] = p1_list[q_global]
     if n_missing > 0:
         raise RuntimeError(
@@ -219,12 +230,136 @@ def calibrate_hc(
             f"being used as scientific results"
         )
     for pos in range(n_pos):
-        for q_local in range(QUBITS_PER_POS):
+        for q_local in range(qubits_per_pos):
             if any(math.isnan(v) for v in per_pos_centroids[pos][q_local].values()):
                 raise RuntimeError(
                     f"HC calibration incomplete for pos={pos}, q={q_local}"
                 )
     return per_pos_centroids
+
+
+# ============================================================
+# 4b. Hardware calibration (HC) from the codeword test counts
+# ============================================================
+
+
+def codeword_fold(codeword: str, K: int = 3) -> int:
+    """Fold of a codeword for the cross-fit: the sum of its level indices
+    modulo K (0, M, 1 -> 0, 1, 2 at K = 3)."""
+    labels = state_labels(K)
+    return sum(labels.index(ch) for ch in codeword) % K
+
+
+def derive_codeword_centroids(
+    test_results: list[tuple[int, int, dict[str, int]]],
+    codewords: list[str],
+    n_pos: int,
+    K: int = 3,
+    exclude_indices: collections.abc.Iterable[int] = (),
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
+) -> list[list[dict[str, float]]]:
+    """Derive HC centroids from test-circuit counts (no calibration circuits).
+
+    Every test circuit prepares the same codeword on each residue position,
+    so the qubit (position, local qubit) of every trial whose codeword carries
+    the level ``s`` on that local qubit is a sample of ``s``.  The counts of
+    all these trials are pooled (shots-weighted) and the pooled P(1) is the
+    centroid.  With all K^3 codewords each (local qubit, level) rests on
+    K^2 codewords.
+
+    Args:
+        test_results: as for evaluate_recovery:
+            (codeword_index, trial_index, counts).
+        codewords: the active codeword list.
+        n_pos: number of residue positions.
+        K: number of probability levels per qubit (2..MAX_LEVELS; default 3).
+        exclude_indices: codeword indices left out of the pooling (the fold
+            that is being judged in a cross-fit).
+
+    Returns:
+        Per-position list of QUBITS_PER_POS dicts {level: P(1)}.
+
+    Raises:
+        RuntimeError: if some (position, local qubit, level) has no counts
+            left (fail-closed: a centroid must never be replaced by a
+            default).
+    """
+    labels = state_labels(K)
+    level = {label: i for i, label in enumerate(labels)}
+    excluded = set(exclude_indices)
+    if any(len(cw) != qubits_per_pos for cw in codewords):
+        raise ValueError("codeword width does not match qubits_per_pos")
+    n_qubits = n_pos * qubits_per_pos
+    ones = [[[0] * K for _ in range(qubits_per_pos)] for _ in range(n_pos)]
+    shots = [[[0] * K for _ in range(qubits_per_pos)] for _ in range(n_pos)]
+    for cw_idx, _trial_idx, counts in test_results:
+        if cw_idx in excluded or not counts:
+            continue
+        total = sum(counts.values())
+        p1_list = counts_to_p1_per_qubit(counts, n_qubits=n_qubits)
+        for pos in range(n_pos):
+            for q_local in range(qubits_per_pos):
+                s = level[codewords[cw_idx][q_local]]
+                shots[pos][q_local][s] += total
+                ones[pos][q_local][s] += round(
+                    p1_list[pos * qubits_per_pos + q_local] * total)
+    centroids = [
+        [{label: math.nan for label in labels} for _ in range(qubits_per_pos)]
+        for _ in range(n_pos)
+    ]
+    missing = []
+    for pos in range(n_pos):
+        for q_local in range(qubits_per_pos):
+            for i, label in enumerate(labels):
+                if shots[pos][q_local][i]:
+                    centroids[pos][q_local][label] = (
+                        ones[pos][q_local][i] / shots[pos][q_local][i])
+                else:
+                    missing.append(f"position {pos} qubit {q_local} level {label}")
+    if missing:
+        raise RuntimeError(
+            f"codeword calibration fail-closed: no test counts for "
+            f"{', '.join(missing)}; every level of every qubit must occur in "
+            f"the codewords that are pooled"
+        )
+    return centroids
+
+
+def evaluate_codeword_recovery(
+    test_results: list[tuple[int, int, dict[str, int]]],
+    codewords: list[str],
+    n_pos: int,
+    ec_centroids: list[list[dict[str, float]]],
+    K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
+) -> dict:
+    """Recovery with the HC centroids derived from the test counts.
+
+    Cross-fit: the codewords are dealt into K folds (codeword_fold) and every
+    test entry is classified with centroids pooled from the codewords of the
+    other folds only, so the counts of a codeword never shape the centroids
+    it is judged with (pooling all codewords gives an optimistic HC figure).
+    EC and fixed are evaluated exactly as in evaluate_recovery.
+
+    Args and return value: as for evaluate_recovery, without
+        ``hc_centroids``.
+    """
+    folds = [codeword_fold(cw, K) for cw in codewords]
+    centroids: dict[int, list] = {}
+
+    def hc_for(cw_idx: int) -> list:
+        fold = folds[cw_idx]
+        if fold not in centroids:
+            centroids[fold] = derive_codeword_centroids(
+                test_results, codewords, n_pos, K=K,
+                exclude_indices=[i for i, f in enumerate(folds) if f == fold],
+                qubits_per_pos=qubits_per_pos)
+        return centroids[fold]
+
+    return evaluate_recovery(test_results, codewords, n_pos, hc_for,
+                             ec_centroids, K=K, qubits_per_pos=qubits_per_pos)
 
 
 # ============================================================
@@ -250,6 +385,8 @@ def evaluate_recovery(
     hc_centroids: list[list[dict[str, float]]],
     ec_centroids: list[list[dict[str, float]]],
     K: int = 3,
+    *,
+    qubits_per_pos: int = QUBITS_PER_POS,
 ) -> dict:
     """Classify test-shot counts with all three decoders and compute recovery.
 
@@ -262,8 +399,12 @@ def evaluate_recovery(
         codewords: the active codeword list (the full K^3 book, the
             20-amino-acid subset at K = 3, or an explicit subset).
         n_pos: number of residue positions.
-        hc_centroids, ec_centroids: per-(position, local qubit) centroids
-            from calibrate_hc / expected_centroids (built with the same K).
+        hc_centroids: per-(position, local qubit) centroids from
+            calibrate_hc, or a callable (codeword index -> such centroids)
+            for centroids that change from codeword to codeword (the
+            cross-fit of evaluate_codeword_recovery).
+        ec_centroids: per-(position, local qubit) centroids from
+            expected_centroids (built with the same K).
         K: number of probability levels per qubit (2..MAX_LEVELS; default 3).
 
     Returns:
@@ -278,7 +419,11 @@ def evaluate_recovery(
           - wilson_95: Wilson score 95% CI for all_position_recovery.
         plus per_position_codeword_recovery lists and trial counts.
     """
-    n_qubits = n_pos * QUBITS_PER_POS
+    if any(len(cw) != qubits_per_pos for cw in codewords):
+        raise ValueError("codeword width does not match qubits_per_pos")
+    if qubits_per_pos < 1:
+        raise ValueError("qubits_per_pos must be positive")
+    n_qubits = n_pos * qubits_per_pos
     stats = {
         name: {"qubit_correct": 0, "qubit_total": 0,
                "pos_correct": [0] * n_pos, "seq_correct": 0}
@@ -294,14 +439,15 @@ def evaluate_recovery(
             continue
         n_valid += 1
         p1_hat = counts_to_p1_per_qubit(counts, n_qubits=n_qubits)
+        hc = hc_centroids(cw_idx) if callable(hc_centroids) else hc_centroids
 
         preds = {"HC": [""] * n_pos, "EC": [""] * n_pos, "fixed": [""] * n_pos}
         for pos in range(n_pos):
-            for q_local in range(QUBITS_PER_POS):
-                q_global = pos * QUBITS_PER_POS + q_local
+            for q_local in range(qubits_per_pos):
+                q_global = pos * qubits_per_pos + q_local
                 p1 = p1_hat[q_global]
                 preds["HC"][pos] += classify_centroid_single(
-                    p1, hc_centroids[pos][q_local])
+                    p1, hc[pos][q_local])
                 preds["EC"][pos] += classify_centroid_single(
                     p1, ec_centroids[pos][q_local])
                 preds["fixed"][pos] += classify_fixed_single(p1, K=K)

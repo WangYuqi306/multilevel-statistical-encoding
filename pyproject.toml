@@ -23,8 +23,17 @@ dependencies = [
     "qiskit>=1.0",
     "qiskit-aer>=0.13",
     "numpy>=1.24",
+    "scipy>=1.10",
 ]
 
 [project.optional-dependencies]
 test = ["pytest>=7.0"]
 notebook = ["jupyter", "matplotlib"]
+# Cloud hardware backends.  cqlib 2.x dropped the TianYanPlatform SDK (it
+# became a compiler library), so the 1.3.x line is required for TianYan.
+hardware = [
+    "cqlib>=1.3.6,<2.0",
+    "qiskit-braket-provider>=0.12.0",
+    "qiskit-ibm-runtime>=0.20.0",
+    "lqcloud>=0.6.0",
+]
